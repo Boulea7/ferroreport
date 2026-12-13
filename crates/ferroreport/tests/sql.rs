@@ -142,3 +142,20 @@ fn render_query_to_needs_a_connection_and_a_query() {
     let report = renderer.parse(MAIN).unwrap();
     assert!(renderer.render_query_to(&report, HashMap::new(), Format::Csv, Vec::new()).is_err());
 }
+
+#[test]
+fn locale_parameter_applies_to_defaults_before_the_query_and_fill() {
+    let template = r##"<jasperReport name="locale" pageWidth="300" pageHeight="400" columnWidth="300" leftMargin="0" rightMargin="0" topMargin="0" bottomMargin="0">
+      <parameter name="LABEL" class="java.lang.String"><defaultValueExpression><![CDATA[msg("{0,number,#,##0.00}", 1234.5)]]></defaultValueExpression></parameter>
+      <queryString><![CDATA[SELECT employee FROM employee WHERE label = $P{LABEL}]]></queryString>
+      <detail><band height="20"><textField evaluationTime="Report"><reportElement x="0" y="0" width="300" height="20"/><textFieldExpression><![CDATA[$P{LABEL} + " / " + msg("{0,number,#,##0.00}", 1234.5)]]></textFieldExpression></textField></band></detail>
+    </jasperReport>"##;
+    let fake = Arc::new(Fake { asked: Mutex::new(Vec::new()) });
+    let mut renderer = Renderer::new().connection(Some(fake.clone()));
+    let report = renderer.parse(template).unwrap();
+    let mut out = Vec::new();
+    let params = HashMap::from([("REPORT_LOCALE".into(), Value::str("de_DE"))]);
+    renderer.render_query_to(&report, params, Format::Csv, &mut out).unwrap();
+    assert_eq!(fake.asked.lock().unwrap()[0].1, [SqlValue::Text("1.234,50".into())]);
+    assert_eq!(String::from_utf8(out).unwrap().trim(), "\"1.234,50 / 1.234,50\"");
+}

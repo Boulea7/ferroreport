@@ -334,7 +334,8 @@ fn a_large_workbook_is_written_in_two_passes_and_is_the_same() {
     let lines: String = rows.iter().map(|r| format!("{r}\n")).collect();
     let records = ferroreport::data::records_from_json(&large.report, &serde_json::Value::Array(rows)).unwrap();
 
-    let mut r = large.renderer();
+    let mut r = large.renderer().locale("de_DE");
+    let params = ferroreport::params_from_json(&large.report, &serde_json::json!({"REPORT_LOCALE": "de_DE"})).unwrap();
     let doc = r.fill(&large.report, &records, Default::default()).unwrap();
     let kept = r.to_xlsx(&doc, &Default::default()).unwrap();
     drop(doc);
@@ -345,8 +346,7 @@ fn a_large_workbook_is_written_in_two_passes_and_is_the_same() {
         Ok(Box::new(JsonRows::new(&large.report, lines.as_bytes())))
     };
     let mut streamed = Vec::new();
-    let stats =
-        large.renderer().render_rows_to(&large.report, &mut again, Default::default(), Format::Xlsx, &mut streamed).unwrap();
+    let stats = large.renderer().render_rows_to(&large.report, &mut again, params.clone(), Format::Xlsx, &mut streamed).unwrap();
     assert_eq!(asked.get(), 2, "a report this size reads its rows twice");
     assert_eq!(stats.rows, 40_000);
     assert!(streamed == kept, "the workbook written in two passes differs from the one written from memory");
@@ -358,7 +358,7 @@ fn a_large_workbook_is_written_in_two_passes_and_is_the_same() {
     drop(doc);
     asked.set(0);
     let mut streamed = Vec::new();
-    large.renderer().render_rows_to(&large.report, &mut again, Default::default(), Format::Ods, &mut streamed).unwrap();
+    large.renderer().render_rows_to(&large.report, &mut again, params.clone(), Format::Ods, &mut streamed).unwrap();
     assert_eq!(asked.get(), 3, "a spreadsheet this size reads its rows three times");
     // `content.xml` is written in pieces, so its sizes follow it in the archive instead of
     // preceding it: the files in it are the same.
@@ -370,7 +370,7 @@ fn a_large_workbook_is_written_in_two_passes_and_is_the_same() {
     drop(doc);
     asked.set(0);
     let mut streamed = Vec::new();
-    large.renderer().render_rows_to(&large.report, &mut again, Default::default(), Format::Odt, &mut streamed).unwrap();
+    large.renderer().render_rows_to(&large.report, &mut again, params.clone(), Format::Odt, &mut streamed).unwrap();
     assert_eq!(asked.get(), 2, "a text document this size reads its rows twice");
     assert!(unzip(&streamed) == unzip(&kept), "the text document written as it is made differs from the one written from memory");
 

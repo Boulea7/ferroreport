@@ -6,6 +6,9 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 
 ## Unreleased
 
+- `REPORT_LOCALE` supplied as a parameter controls number and date formatting, taking
+  precedence over the renderer or CLI locale, including in nested reports (#264).
+
 - Migration reports unsupported quoted template imports instead of writing invalid JRXML (#204).
 
 - Lists sliced with `subList(from, to)` can supply rows to bean and map collection data sources.

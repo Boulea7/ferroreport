@@ -481,7 +481,7 @@ fn fill_part(f: &mut Filler, run: &mut Run, el: &Element, settings: &Settings, m
     let record = f.rows.record(mode).cloned();
     let value = |f: &Filler, e: &Expr| f.eval_with(e, &vars, record.as_ref());
     if let Some(when) = &el.print_when {
-        if !condition(&value(f, when)?, f.env)? {
+        if !condition(&value(f, when)?, &f.env)? {
             return Ok(Vec::new());
         }
     }

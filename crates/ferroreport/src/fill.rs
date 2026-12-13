@@ -3789,6 +3789,7 @@ fn run_variables(
     let taken = (std::mem::take(&mut filler.taken.vars), std::mem::take(&mut filler.var_index));
     drop(filler);
     le.images.rows_read = read;
+    le.fonts.set_language(le.env.locale.tag);
     Ok(taken)
 }
 
@@ -4616,6 +4617,14 @@ fn run_inputs(
     Ok((params, records))
 }
 
+fn report_env<'a>(params: &HashMap<String, Value>, env: &EvalEnv<'a>) -> EvalEnv<'a> {
+    let locale = match params.get("REPORT_LOCALE") {
+        Some(Value::Str(tag)) => crate::format::Locale::from_tag(tag),
+        _ => env.locale,
+    };
+    EvalEnv { locale, ..*env }
+}
+
 /// The time zone `REPORT_TIME_ZONE` names: an ID such as `America/Santo_Domingo` (UTC when
 /// null, as when it is not given).
 fn time_zone(params: &HashMap<String, Value>) -> Result<crate::format::zone::TimeZone> {
@@ -4645,6 +4654,7 @@ pub(crate) fn resolve_params(
     mut params: HashMap<String, Value>,
     env: &EvalEnv,
 ) -> Result<HashMap<String, Value>> {
+    let env = report_env(&params, env);
     for name in ["REPORT_PARAMETERS_MAP", "REPORT_CONNECTION", "REPORT_DATA_SOURCE", "REPORT_SCRIPTLET", "REPORT_MAX_COUNT"] {
         params.entry(name.to_string()).or_insert(Value::Null);
     }
@@ -4668,7 +4678,7 @@ pub(crate) fn resolve_params(
                     column_number: 1,
                     master: None,
                 };
-                eval(e, &ctx, env)?
+                eval(e, &ctx, &env)?
             }
             None => Value::Null,
         };
@@ -4727,7 +4737,7 @@ struct Filler<'a> {
     params: HashMap<String, Value>,
     fonts: &'a mut FontSet,
     images: &'a mut ImageStore,
-    env: &'a EvalEnv<'a>,
+    env: EvalEnv<'a>,
     defs: Vec<VarDef>,
     var_index: HashMap<String, usize>,
     committed: Vec<VarState>,
@@ -4854,7 +4864,7 @@ impl<'a> Filler<'a> {
             column_number: self.column as i32 + 1,
             master: None,
         };
-        eval(e, &ctx, self.env)
+        eval(e, &ctx, &self.env)
     }
 
     fn reset_var(&self, vars: &mut [VarState], i: usize) -> Result<()> {
@@ -4888,7 +4898,7 @@ impl<'a> Filler<'a> {
             column_number: self.column as i32 + 1,
             master: None,
         };
-        let env = self.env;
+        let env = &self.env;
         let ev = |e: &Option<Expr>| -> Result<Value> {
             match e {
                 Some(e) => eval(e, &ctx, env),
@@ -5133,7 +5143,7 @@ impl<'a> Filler<'a> {
             master: None,
         };
         if let Some(pw) = &band.print_when {
-            if !condition(&eval(pw, &ctx, self.env)?, self.env)? {
+            if !condition(&eval(pw, &ctx, &self.env)?, &self.env)? {
                 return Ok(None);
             }
         }
@@ -5144,7 +5154,7 @@ impl<'a> Filler<'a> {
             repeated: &self.repeated,
             first_on_page: !self.page_has_content,
             changed_groups: &self.changed_groups,
-            env: self.env,
+            env: &self.env,
             scope: &ctx,
             charts: &self.chart_data,
             report: self.report,
@@ -5218,7 +5228,7 @@ impl<'a> Filler<'a> {
             repeated: &self.repeated,
             first_on_page: !self.page_has_content,
             changed_groups: &self.changed_groups,
-            env: self.env,
+            env: &self.env,
             scope: &ctx,
             charts: &self.chart_data,
             report: self.report,
@@ -6016,7 +6026,7 @@ impl<'a> Filler<'a> {
                 Deferred::Text(_) if d.styled.is_some() => {
                     let (mut el, part) = d.styled.as_deref().cloned().unwrap_or_else(|| unreachable!());
                     if let Some(styled) = later_style(&el).cloned() {
-                        apply_style_properties(&mut el, &styled, 0, part, &ctx, self.env, self.fonts)?;
+                        apply_style_properties(&mut el, &styled, 0, part, &ctx, &self.env, self.fonts)?;
                     }
                     self.fonts.enter_paragraph(&el);
                     let ElementKind::Text(te) = &el.kind else { unreachable!("a deferred text is a text element") };
@@ -6036,7 +6046,7 @@ impl<'a> Filler<'a> {
                             None => PrintItem::Group(Vec::new()),
                         },
                         StyledPart::Text => {
-                            let value = text_value_full(&te.content, &ctx, self.env)?;
+                            let value = text_value_full(&te.content, &ctx, &self.env)?;
                             if self.images.skip_cells && te.field.is_none() {
                                 text_item(self.fonts, te, el.forecolor, d.x, d.y, d.w, d.h, &value.text, true).0
                             } else {
@@ -6057,7 +6067,7 @@ impl<'a> Filler<'a> {
                 }
                 Deferred::Text(te) => {
                     self.fonts.enter_text_paragraph(te, d.paragraph.clone());
-                    let value = text_value_full(&te.content, &ctx, self.env)?;
+                    let value = text_value_full(&te.content, &ctx, &self.env)?;
                     if self.images.skip_cells && te.field.is_none() {
                         text_item(self.fonts, te, d.forecolor, d.x, d.y, d.w, d.h, &value.text, true).0
                     } else {
@@ -6072,10 +6082,10 @@ impl<'a> Filler<'a> {
                 }
                 Deferred::Chart(ch) => match &ch.dataset.run {
                     Some(run) => {
-                        PrintItem::Group(chart_over_run(ch, run, &ctx, self.env, self.fonts, self.images, d.x, d.y, d.w, d.h)?)
+                        PrintItem::Group(chart_over_run(ch, run, &ctx, &self.env, self.fonts, self.images, d.x, d.y, d.w, d.h)?)
                     }
                     None => {
-                        let texts = chart_texts(ch, &ctx, self.env)?;
+                        let texts = chart_texts(ch, &ctx, &self.env)?;
                         PrintItem::Group(crate::chart::render(
                             ch,
                             &self.chart_data,
@@ -6590,6 +6600,7 @@ fn fill_flow_at(
     let outer = fonts.set_hyphenation(None);
     let filled = fill_flow_inner(report, records, params, fonts, images, env, breaks);
     fonts.restore_hyphenation(outer);
+    fonts.set_language(env.locale.tag);
     filled
 }
 
@@ -6722,8 +6733,9 @@ fn new_filler<'a>(
     mut params: HashMap<String, Value>,
     fonts: &'a mut FontSet,
     images: &'a mut ImageStore,
-    env: &'a EvalEnv<'a>,
+    env: &EvalEnv<'a>,
 ) -> Result<Filler<'a>> {
+    let env = report_env(&params, env);
     fonts.set_language(env.locale.tag);
     // Built-in variables, in the order Jasper declares them.
     let count_var = |name: String, reset: ResetType| VarDef {
@@ -6809,7 +6821,7 @@ fn new_filler<'a>(
                     column_number: 1,
                     master: None,
                 };
-                eval(e, &ctx, env)?
+                eval(e, &ctx, &env)?
             }
             None => Value::Null,
         };
