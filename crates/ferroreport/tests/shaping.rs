@@ -203,3 +203,22 @@ fn reports_ask_for_hyphenation() {
     assert_eq!(n, 0);
     assert!(warnings.iter().any(|w| w.contains("ferroreport.text.hyphenate")), "{warnings:?}");
 }
+
+#[test]
+fn a_subreports_locale_does_not_change_the_parents_hyphenation() {
+    let words = "Internationalization requires responsibility";
+    let subreport = r#"<subreport><reportElement x="0" y="70" width="70" height="1"/>
+      <subreportParameter name="REPORT_LOCALE"><subreportParameterExpression>"ja_JP"</subreportParameterExpression></subreportParameter>
+      <subreportExpression>"empty.jasper"</subreportExpression>
+    </subreport>"#;
+    let body = [text(0, 70, "Left", words), subreport.to_string(), text(100, 70, "Left", words)].concat();
+    let template =
+        report(&body, "DejaVu Sans").replace("<style ", r#"<property name="ferroreport.text.hyphenate" value="true"/><style "#);
+    let empty = r#"<jasperReport name="empty" pageWidth="100" pageHeight="100" columnWidth="100" leftMargin="0" rightMargin="0" topMargin="0" bottomMargin="0" whenNoDataType="AllSectionsNoDetail"><title><band height="1"/></title></jasperReport>"#;
+    let mut renderer = Renderer::new().resource("empty.jrxml", empty.as_bytes());
+    let got = lines(&mut renderer, &template);
+    let texts: Vec<Vec<&str>> = got.iter().map(|element| element.iter().map(|line| line.text.as_str()).collect()).collect();
+    assert_eq!(texts.len(), 2);
+    assert!(texts[0].iter().any(|line| line.ends_with('-')));
+    assert_eq!(texts[0], texts[1]);
+}

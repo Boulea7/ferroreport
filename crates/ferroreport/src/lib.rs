@@ -193,7 +193,8 @@ impl Renderer {
         }
     }
 
-    /// Sets the locale used for number and date formatting (`en_US`, `es_DO`, `es_ES`, ...).
+    /// Sets the default locale for number and date formatting (`en_US`, `es_DO`, `es_ES`, ...).
+    /// A string `REPORT_LOCALE` parameter takes precedence for the report being filled.
     /// A tag without data of its own formats with the closest locale (`fr_MC` with `fr_FR`'s,
     /// an unknown language with `en_US`'s) but stays the report's locale: it is the value of
     /// `REPORT_LOCALE`, resource bundles are looked up for it (`messages_fr_MC`, then

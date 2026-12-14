@@ -159,6 +159,97 @@ fn assert_formats(cases: &[(&str, [&str; 6])]) {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+#[test]
+fn locale_parameter_overrides_renderer_for_each_fill() {
+    let mut renderer = Renderer::new().locale("fr_FR");
+    let data = serde_json::json!([]);
+    let no_params = serde_json::json!({});
+    let default = renderer.render_json_as(FORMATS, &data, &no_params, Format::Csv).unwrap();
+    for tag in ["es_DO", "de_DE", "fr_MC", "zh-HK", "ja_US", "invalid"] {
+        let expected = Renderer::new().locale(tag).render_json_as(FORMATS, &data, &no_params, Format::Csv).unwrap();
+        let params = serde_json::json!({"REPORT_LOCALE": tag});
+        let actual = renderer.render_json_as(FORMATS, &data, &params, Format::Csv).unwrap();
+        assert_eq!(String::from_utf8(actual).unwrap(), String::from_utf8(expected).unwrap(), "{tag}");
+        assert_eq!(renderer.render_json_as(FORMATS, &data, &no_params, Format::Csv).unwrap(), default);
+    }
+    for value in [serde_json::Value::Null, serde_json::json!(42)] {
+        let params = serde_json::json!({"REPORT_LOCALE": value});
+        assert_eq!(renderer.render_json_as(FORMATS, &data, &params, Format::Csv).unwrap(), default);
+    }
+}
+
+#[test]
+fn locale_parameter_formats_streamed_and_replayed_documents() {
+    let report = ferroreport::parse(FORMATS).unwrap();
+    let params = std::collections::HashMap::from([("REPORT_LOCALE".into(), ferroreport::Value::str("es_DO"))]);
+    for format in [Format::Csv, Format::Pdf, Format::Xlsx, Format::Ods, Format::Odt] {
+        let mut reference = Renderer::new().locale("es_DO");
+        let document = reference.fill(&report, &[], Default::default()).unwrap();
+        let expected = reference.export(&document, format).unwrap();
+        let mut renderer = Renderer::new();
+        let document = renderer.fill(&report, &[], params.clone()).unwrap();
+        assert_eq!(renderer.export(&document, format).unwrap(), expected, "{format:?}: fill");
+        let mut out = Vec::new();
+        renderer.render_to(&report, Box::new(std::iter::empty()), params.clone(), format, &mut out).unwrap();
+        assert_eq!(out, expected, "{format:?}: render_to");
+        out.clear();
+        let mut rows = || Ok(Box::new(std::iter::empty()) as ferroreport::RowIter<'_>);
+        renderer.render_rows_to(&report, &mut rows, params.clone(), format, &mut out).unwrap();
+        assert_eq!(out, expected, "{format:?}: render_rows_to");
+    }
+}
+
+#[test]
+fn nested_reports_format_with_their_locale_when_refilled() {
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/73-page-reset-totals");
+    let expression = r#"msg("{0,number,0.00}", 1.5)"#;
+    let template = std::fs::read_to_string(dir.join("report.jrxml")).unwrap().replace("$F{name}", expression);
+    let subreport = std::fs::read_to_string(dir.join("lines.jrxml")).unwrap().replace("$F{name}", expression);
+    let data: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("data.json")).unwrap()).unwrap();
+    for (override_locale, expected) in [(false, "1,50"), (true, "1.50")] {
+        let template = if override_locale {
+            template
+                .replace("<datasetRun subDataset=\"items\">", "<datasetRun subDataset=\"items\"><datasetParameter name=\"REPORT_LOCALE\"><datasetParameterExpression>\"en_US\"</datasetParameterExpression></datasetParameter>")
+                .replace("<subreportExpression>", "<subreportParameter name=\"REPORT_LOCALE\"><subreportParameterExpression>\"en_US\"</subreportParameterExpression></subreportParameter><subreportExpression>")
+        } else {
+            template.clone()
+        };
+        let mut renderer = Renderer::new().resource("lines.jrxml", subreport.as_bytes());
+        let report = renderer.parse(&template).unwrap();
+        let records = ferroreport::data::records_from_json(&report, &data).unwrap();
+        let params = std::collections::HashMap::from([("REPORT_LOCALE".into(), ferroreport::Value::str("de_DE"))]);
+        let doc = renderer.fill(&report, &records, params).unwrap();
+        assert_eq!(doc.pages.len(), 4);
+        let csv = String::from_utf8(renderer.export(&doc, Format::Csv).unwrap()).unwrap();
+        assert_eq!(csv.matches(expected).count(), 60, "override={override_locale}: {csv}");
+    }
+}
+
+#[test]
+fn book_parts_inherit_and_override_the_formatting_locale() {
+    let template = r#"<jasperReport name="book" sectionType="Part" pageWidth="595" pageHeight="842" columnWidth="555" leftMargin="20" rightMargin="20" topMargin="20" bottomMargin="20">
+      <detail><part><p:subreportPart xmlns:p="http://jasperreports.sourceforge.net/jasperreports/parts">
+        <subreportExpression>"formats.jasper"</subreportExpression>
+      </p:subreportPart></part></detail>
+    </jasperReport>"#;
+    for (override_locale, tag) in [(false, "es_DO"), (true, "de_DE")] {
+        let template = if override_locale {
+            template.replace("<subreportExpression>", "<subreportParameter name=\"REPORT_LOCALE\"><subreportParameterExpression>\"de_DE\"</subreportParameterExpression></subreportParameter><subreportExpression>")
+        } else {
+            template.to_string()
+        };
+        let mut renderer = Renderer::new().resource("formats.jrxml", FORMATS.as_bytes());
+        let got = renderer
+            .render_json_as(&template, &serde_json::json!([{}]), &serde_json::json!({"REPORT_LOCALE": "es_DO"}), Format::Csv)
+            .unwrap();
+        let expected = Renderer::new()
+            .locale(tag)
+            .render_json_as(FORMATS, &serde_json::json!([]), &serde_json::json!({}), Format::Csv)
+            .unwrap();
+        assert_eq!(String::from_utf8(got).unwrap(), String::from_utf8(expected).unwrap(), "override={override_locale}");
+    }
+}
+
 /// Portuguese tags Java has no data for (`pt_US`, `pt_ES`, `pt_XX`) are written with `pt`'s
 /// data, Brazil's; only the regions whose CLDR data is Portugal's take pt_PT's, and Macao its
 /// 12-hour clock (#182).

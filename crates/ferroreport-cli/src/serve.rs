@@ -1471,6 +1471,32 @@ mod tests {
     }
 
     #[test]
+    fn report_locale_parameter_overrides_the_request_locale() {
+        let cfg = config("127.0.0.1:0", None, false);
+        let state = State {
+            cache: TemplateCache::new(0),
+            metrics: Metrics::default(),
+            limiter: RateLimiter::default(),
+            spool: Arc::new(SpoolLimits::new(cfg.spool_memory, None, cfg.spool_disk)),
+            cfg,
+        };
+        let template = r##"<jasperReport name="locale" pageWidth="300" pageHeight="100" columnWidth="300" leftMargin="0" rightMargin="0" topMargin="0" bottomMargin="0" whenNoDataType="AllSectionsNoDetail">
+          <title><band height="20"><textField pattern="#,##0.00"><reportElement x="0" y="0" width="300" height="20"/><textFieldExpression>1234.5</textFieldExpression></textField></band></title>
+        </jasperReport>"##;
+        for locale in [None, Some("fr_FR")] {
+            let mut body = serde_json::json!({"template": template, "params": {"REPORT_LOCALE": "de_DE"}});
+            if let Some(locale) = locale {
+                body["locale"] = locale.into();
+            }
+            let job = prepare(&state, &body, None, ferroreport::Format::Csv, false).unwrap();
+            let mut out = Vec::new();
+            let mut rows = || Ok(Box::new(std::iter::empty()) as ferroreport::RowIter<'_>);
+            job.run(&mut rows, &mut out).unwrap();
+            assert_eq!(String::from_utf8(out).unwrap(), "\"1.234,50\"\n");
+        }
+    }
+
+    #[test]
     fn a_report_that_reads_too_many_rows_is_answered_413_and_counted() {
         let mut cfg = config("127.0.0.1:0", None, false);
         cfg.max_rows = Some(10);
