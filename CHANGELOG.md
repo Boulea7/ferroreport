@@ -6,6 +6,12 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 
 ## Unreleased
 
+- A page that ends between a group's footer and the next group's header (the header does not
+  fit, `isStartNewPage`, `minHeightToStartNewPage`) now ends with the group that ended there, as
+  JasperReports 6.20.6 and 7.1.1 end it: texts with `evaluationTime="Group"` in the page and
+  column footers show that group (they showed the next one), and the footers' other texts its
+  values and last record (they showed the next group's first record and its variables starting
+  again) (#197).
 - `REPORT_LOCALE` supplied as a parameter controls number and date formatting, taking
   precedence over the renderer or CLI locale, including in nested reports (#264).
 - `migrate` looks in the parent folder for resources when a template is named from the working directory (#206).
