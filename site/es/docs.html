@@ -882,7 +882,8 @@ std::fs::write("invoice.pdf", pdf)?;</pre>
       <p>Pide <code>docx</code> (<code>-o report.docx</code>, <code>format="docx"</code>, <code>Format::Docx</code>,
         <code>Format.DOCX</code>) y obtienes un documento de Word armado como el del exportador DOCX de JasperReports: cada página es una tabla cortada en los
         bordes de sus elementos, y cada elemento ocupa las celdas que cubre. Los textos conservan sus fuentes, tamaños, colores, tramos con estilo,
-        alineación, márgenes internos, bordes y fondos; las imágenes, los gráficos y los códigos de barras son imágenes; las líneas y los rectángulos pasan a ser bordes
+        alineación, márgenes internos, bordes y fondos, y su espaciado antes y después, sangrías, tabulaciones e interlineado como
+        propiedades del párrafo (también en ODT); las imágenes, los gráficos y los códigos de barras son imágenes; las líneas y los rectángulos pasan a ser bordes
         y fondos de celda. Un salto de página separa las páginas, así que el documento tiene tantas páginas como el PDF. Como el de Jasper, el documento está
         hecho para leer y editar un poco, no para que el texto se reacomode: los rectángulos redondeados y las elipses salen como cajas simples.</p>
 

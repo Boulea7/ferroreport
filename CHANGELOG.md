@@ -6,6 +6,13 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 
 ## Unreleased
 
+- DOCX and ODT write each text's paragraph settings as its paragraph properties, as
+  JasperReports 6.20.6's exporters do: `spacingBefore` and `spacingAfter`, the first line, left
+  and right indents, custom tab stops and the line spacing (single, 1.5, double, at least, fixed,
+  proportional), from the element, its style, a conditional style or style properties. Until now
+  both wrote fixed defaults, so these settings only reached the PDF and HTML. The default tab
+  stops are 40 points apart in both, as in JasperReports (DOCX had 36, ODT the application's
+  default) (#241).
 - `REPORT_LOCALE` supplied as a parameter controls number and date formatting, taking
   precedence over the renderer or CLI locale, including in nested reports (#264).
 - `migrate` looks in the parent folder for resources when a template is named from the working directory (#206).

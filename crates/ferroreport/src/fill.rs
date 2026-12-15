@@ -923,6 +923,16 @@ fn cell_item(
         boxed: te.boxed,
         field: te.field.as_deref().map(|f| Arc::new(f.clone())),
     };
+    let mut drawn = drawn;
+    // The paragraph properties the DOCX and ODT exporters write, kept with the lines.
+    let paragraph = fonts.paragraph(te);
+    if paragraph.is_some() || te.style.line_spacing != crate::model::LineSpacing::Single {
+        let p = Arc::new(crate::paragraph::TextParagraph {
+            paragraph: paragraph.map(|p| (*p).clone()).unwrap_or_default(),
+            line_spacing: te.style.line_spacing,
+        });
+        crate::print::set_text_paragraph(&mut drawn, &p);
+    }
     PrintItem::Cell(Arc::new(info), Box::new(drawn))
 }
 
@@ -1471,6 +1481,7 @@ fn plain_text_item(
             word_spacing,
             text: l.text,
             shaped,
+            paragraph: None,
         });
     }
     let f = &te.style.font;
