@@ -6,6 +6,13 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 
 ## Unreleased
 
+- Conditional styles of parent styles apply: an element evaluates the conditional styles of its
+  style and of every parent, and those that apply are consolidated as JasperReports does (from
+  the topmost parent down, each style's own attributes and then its conditional styles, the
+  first one declared winning), so a style's own attribute still wins over a parent's
+  conditional style. Before, only the conditional styles of the element's own style applied,
+  and of two that applied the last one declared won. An element combines up to 6 conditional
+  styles (4 before); fixture 91 (#263).
 - `REPORT_LOCALE` supplied as a parameter controls number and date formatting, taking
   precedence over the renderer or CLI locale, including in nested reports (#264).
 - `migrate` looks in the parent folder for resources when a template is named from the working directory (#206).
