@@ -6,6 +6,13 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 
 ## Unreleased
 
+- The report property `net.sf.jasperreports.default.timezone` (in the template, or in a
+  `jasperreports.properties` among the resources) sets the time zone a report fills in when it is
+  given no `REPORT_TIME_ZONE`, as in JasperReports 6.20.6 and 7.1.1. It wins over `--time-zone`
+  (`Renderer::time_zone`), which stands for the machine's zone; an empty value names none, and a
+  zone Java does not know is GMT, with a warning. A parsed report keeps it as the default of a
+  hidden parameter of that name (`format::zone::DEFAULT_TIME_ZONE`), which `doctor`, `serve`'s
+  `/inspect` and the bindings leave out of the template's parameters (#265).
 - Conditional styles of parent styles apply: an element evaluates the conditional styles of its
   style and of every parent, and those that apply are consolidated as JasperReports does (from
   the topmost parent down, each style's own attributes and then its conditional styles, the

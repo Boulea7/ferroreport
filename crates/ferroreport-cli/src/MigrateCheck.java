@@ -21,7 +21,7 @@ import java.util.*;
  * written to. Answers one line per job on standard output:
  *   id, ok|error, pages, compile milliseconds, fill and PDF export milliseconds, message
  * Rows and parameters are converted to the classes the template declares; the locale is en_US
- * and the time zone UTC, as ferroreport's defaults.
+ * and the time zone UTC (or the one the template names), as ferroreport's defaults.
  */
 public class MigrateCheck {
     public static void main(String[] args) throws Exception {
@@ -72,7 +72,6 @@ public class MigrateCheck {
                 if (report.getFields() != null) for (JRField f : report.getFields()) types.put(f.getName(), f.getValueClass());
                 Map<String, Object> params = new HashMap<>();
                 params.put(JRParameter.REPORT_LOCALE, Locale.US);
-                params.put(JRParameter.REPORT_TIME_ZONE, TimeZone.getTimeZone("UTC"));
                 if (!job[3].equals("-")) {
                     Map<String, Class<?>> ptypes = new HashMap<>();
                     for (JRParameter p : report.getParameters()) ptypes.put(p.getName(), p.getValueClass());
@@ -80,8 +79,13 @@ public class MigrateCheck {
                 }
                 // A REPORT_TIME_ZONE in the parameters is the machine's zone too, as ferroreport
                 // reads the dates of the rows: on the report's clock.
+                // Without one, the report fills in the zone its template (or jasperreports.properties)
+                // names in net.sf.jasperreports.default.timezone, if any, as ferroreport does.
                 Object given = params.get(JRParameter.REPORT_TIME_ZONE);
-                zone = given instanceof TimeZone ? (TimeZone) given : TimeZone.getTimeZone("UTC");
+                String named = JRPropertiesUtil.getInstance(ctx).getProperty(report, "net.sf.jasperreports.default.timezone");
+                zone = given instanceof TimeZone ? (TimeZone) given
+                    : named != null && !named.isEmpty() ? TimeZone.getTimeZone(named) : TimeZone.getTimeZone("UTC");
+                params.put(JRParameter.REPORT_TIME_ZONE, zone);
                 TimeZone.setDefault(zone);
                 JRDataSource ds;
                 if (job[2].equals("-")) {
@@ -113,7 +117,7 @@ public class MigrateCheck {
         }
     }
 
-    /** The time zone of the job at hand: UTC, or its parameters' REPORT_TIME_ZONE. */
+    /** The time zone of the job at hand: its parameters' REPORT_TIME_ZONE, else the one its template names, else UTC. */
     static TimeZone zone = TimeZone.getTimeZone("UTC");
 
     static Object convert(JsonNode v, Class<?> type) {

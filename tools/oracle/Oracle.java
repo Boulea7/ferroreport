@@ -31,10 +31,17 @@ public class Oracle {
         if (report.getFields() != null) for (JRField f : report.getFields()) types.put(f.getName(), f.getValueClass());
         // A REPORT_TIME_ZONE in the parameters is the machine's zone too, as ferroreport reads
         // the dates of the rows: on the report's clock.
-        if (args.length > 3) {
-            JsonNode zone = mapper.readTree(new File(args[3])).get(JRParameter.REPORT_TIME_ZONE);
-            if (zone != null && zone.isTextual()) {
-                ZONE = TimeZone.getTimeZone(zone.asText());
+        JsonNode given = args.length > 3 ? mapper.readTree(new File(args[3])).get(JRParameter.REPORT_TIME_ZONE) : null;
+        if (given != null && given.isTextual()) {
+            ZONE = TimeZone.getTimeZone(given.asText());
+            TimeZone.setDefault(ZONE);
+        } else {
+            // Without one, the report fills in the zone its template (or jasperreports.properties)
+            // names in net.sf.jasperreports.default.timezone, if any: that one then.
+            String named = JRPropertiesUtil.getInstance(DefaultJasperReportsContext.getInstance())
+                .getProperty(report, "net.sf.jasperreports.default.timezone");
+            if (named != null && !named.isEmpty()) {
+                ZONE = TimeZone.getTimeZone(named);
                 TimeZone.setDefault(ZONE);
             }
         }

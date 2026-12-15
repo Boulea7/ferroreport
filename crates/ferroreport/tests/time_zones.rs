@@ -113,3 +113,54 @@ fn an_unknown_zone_is_an_error() {
         .unwrap_err();
     assert!(err.to_string().contains("unknown time zone `Mars/Olympus`"), "{err}");
 }
+
+/// `net.sf.jasperreports.default.timezone`: the zone a report fills in when it is given no
+/// REPORT_TIME_ZONE, from the template or a jasperreports.properties among the resources, over
+/// the renderer's zone (the machine's in JasperReports). Java 21, JasperReports 6.20.6 and
+/// 7.1.1 (JRFillDataset.defaultTimeZone): `new Date(1768473000000L)` (2026-01-15T10:30:00Z).
+#[test]
+fn the_default_time_zone_property() {
+    let template = |property: Option<&str>| {
+        let property = property
+            .map(|v| format!(r#"<property name="net.sf.jasperreports.default.timezone" value="{v}"/>"#))
+            .unwrap_or_default();
+        format!(
+            r#"<jasperReport name="t" pageWidth="595" pageHeight="842" columnWidth="555" leftMargin="20" rightMargin="20" topMargin="20" bottomMargin="20" whenNoDataType="AllSectionsNoDetail">
+  {property}
+  <title><band height="40">
+    <textField pattern="yyyy-MM-dd HH:mm zzzz Z"><reportElement x="0" y="0" width="555" height="20"/><textFieldExpression><![CDATA[new java.util.Date(1768473000000L)]]></textFieldExpression></textField>
+    <textField><reportElement x="0" y="20" width="555" height="20"/><textFieldExpression><![CDATA[$P{{REPORT_TIME_ZONE}}]]></textFieldExpression></textField>
+  </band></title>
+</jasperReport>"#
+        )
+    };
+    let csv = |mut r: Renderer, template: &str, params| {
+        let out = r.render_json_as(template, &json!([]), &params, Format::Csv).unwrap();
+        String::from_utf8(out).unwrap().lines().map(str::to_string).collect::<Vec<_>>()
+    };
+    let santo_domingo = ["2026-01-15 06:30 Atlantic Standard Time -0400", "America/Santo_Domingo"];
+    let tokyo = ["2026-01-15 19:30 Japan Standard Time +0900", "Asia/Tokyo"];
+    let madrid = ["2026-01-15 11:30 Central European Standard Time +0100", "Europe/Madrid"];
+    let kolkata = ["2026-01-15 16:00 India Standard Time +0530", "Asia/Kolkata"];
+    let with = template(Some("America/Santo_Domingo"));
+    assert_eq!(csv(Renderer::new(), &with, json!({})), santo_domingo);
+    // Over the renderer's zone (--time-zone), under REPORT_TIME_ZONE.
+    assert_eq!(csv(Renderer::new().time_zone("Europe/Madrid"), &with, json!({})), santo_domingo);
+    assert_eq!(csv(Renderer::new().time_zone("Europe/Madrid"), &with, json!({ "REPORT_TIME_ZONE": "Asia/Tokyo" })), tokyo);
+    // Empty, it names none.
+    assert_eq!(csv(Renderer::new().time_zone("Europe/Madrid"), &template(Some("")), json!({})), madrid);
+    // From jasperreports.properties among the resources, unless the template has the property.
+    let dir = std::env::temp_dir().join(format!("ferroreport-default-zone-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("jasperreports.properties"), "net.sf.jasperreports.default.timezone=Asia/Kolkata\n").unwrap();
+    let resources = || Renderer::new().time_zone("Europe/Madrid").resource_dir(&dir);
+    assert_eq!(csv(resources(), &template(None), json!({})), kolkata);
+    assert_eq!(csv(resources(), &with, json!({})), santo_domingo);
+    assert_eq!(csv(resources(), &template(Some("")), json!({})), madrid);
+    std::fs::remove_dir_all(&dir).unwrap();
+    // A zone Java does not know is GMT.
+    let unknown = template(Some("Mars/Olympus"));
+    assert_eq!(csv(Renderer::new(), &unknown, json!({})), ["2026-01-15 10:30 Greenwich Mean Time +0000", "GMT"]);
+    let report = ferroreport::parse(&unknown).unwrap();
+    assert!(report.warnings.iter().any(|w| w.contains("unknown time zone `Mars/Olympus`")), "{:?}", report.warnings);
+}

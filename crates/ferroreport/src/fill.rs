@@ -4659,7 +4659,10 @@ pub(crate) fn resolve_params(
         params.entry(name.to_string()).or_insert(Value::Null);
     }
     params.entry("REPORT_LOCALE".into()).or_insert_with(|| Value::str(env.locale.tag));
-    params.entry("REPORT_TIME_ZONE".into()).or_insert_with(|| Value::str("UTC"));
+    // As JasperReports: the template's default time zone, else the machine's (UTC here).
+    params
+        .entry("REPORT_TIME_ZONE".into())
+        .or_insert_with(|| Value::str(crate::format::zone::report_default(report).unwrap_or("UTC")));
     for p in &report.parameters {
         if let Some(v) = params.remove(&p.name) {
             params.insert(p.name.clone(), p.class.coerce(v));
@@ -6798,7 +6801,10 @@ fn new_filler<'a>(
         texts.insert(crate::expr::eval::RESOURCE_MISSING.into(), serde_json::Value::String(missing));
         params.insert(crate::expr::eval::RESOURCE_BUNDLE.into(), Value::Json(Arc::new(serde_json::Value::Object(texts))));
     }
-    params.entry("REPORT_TIME_ZONE".into()).or_insert_with(|| Value::str("UTC"));
+    // As JasperReports: the template's default time zone, else the machine's (UTC here).
+    params
+        .entry("REPORT_TIME_ZONE".into())
+        .or_insert_with(|| Value::str(crate::format::zone::report_default(report).unwrap_or("UTC")));
     // Dates are written on the report's clock from here on, its parameters' defaults too.
     let zone = crate::format::zone::enter(time_zone(&params)?);
     params.entry("IS_IGNORE_PAGINATION".into()).or_insert(Value::Bool(false));

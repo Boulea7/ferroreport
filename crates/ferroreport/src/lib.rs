@@ -211,17 +211,22 @@ impl Renderer {
     /// and `new Date()` and milliseconds since 1970 are on its clock. The dates in the rows are
     /// taken as dates and times on that clock, as written. UTC by default. A zone ferroreport
     /// does not know stops the render with [`Error::Data`].
+    ///
+    /// This zone stands for the machine's time zone in JasperReports: a template that names
+    /// its own ([`format::zone::DEFAULT_TIME_ZONE`], `net.sf.jasperreports.default.timezone`)
+    /// fills in that one.
     pub fn time_zone(mut self, id: &str) -> Renderer {
         self.time_zone = Some(id.to_string());
         self
     }
 
-    /// `params` with the renderer's locale as `REPORT_LOCALE` and its time zone as
-    /// `REPORT_TIME_ZONE`, unless they give them.
-    fn with_locale(&self, mut params: HashMap<String, Value>) -> HashMap<String, Value> {
+    /// `params` with the renderer's locale as `REPORT_LOCALE` and, as `REPORT_TIME_ZONE`, the
+    /// time zone the template names ([`format::zone::DEFAULT_TIME_ZONE`]) or else the
+    /// renderer's, unless they give them.
+    fn with_locale(&self, report: &Report, mut params: HashMap<String, Value>) -> HashMap<String, Value> {
         params.entry("REPORT_LOCALE".into()).or_insert_with(|| Value::str(self.locale_tag.as_str()));
-        if let Some(zone) = &self.time_zone {
-            params.entry("REPORT_TIME_ZONE".into()).or_insert_with(|| Value::str(zone.as_str()));
+        if let Some(zone) = format::zone::report_default(report).or(self.time_zone.as_deref()) {
+            params.entry("REPORT_TIME_ZONE".into()).or_insert_with(|| Value::str(zone));
         }
         params
     }
@@ -393,7 +398,7 @@ impl Renderer {
     /// Fills a parsed report into a print document.
     pub fn fill(&mut self, report: &Report, records: &[Record], params: HashMap<String, Value>) -> Result<PrintDocument> {
         let env = self.env(report);
-        let params = self.with_locale(params);
+        let params = self.with_locale(report, params);
         fill::fill_slice(report, records, params, &mut self.fonts, &mut self.images, &env, self.limits)
     }
 
@@ -416,7 +421,7 @@ impl Renderer {
         sink: &mut dyn PageSink,
     ) -> Result<FillStats> {
         let env = self.env(report);
-        let params = self.with_locale(params);
+        let params = self.with_locale(report, params);
         fill::fill_to(report, rows, params, &mut self.fonts, &mut self.images, &env, self.limits, sink)
     }
 
@@ -443,7 +448,7 @@ impl Renderer {
         mut out: W,
     ) -> Result<FillStats> {
         let env = self.env(report);
-        let params = self.with_locale(params);
+        let params = self.with_locale(report, params);
         match format {
             Format::Pdf => {
                 let options = self.pdf_options(&report.name, &report.pdf);
@@ -558,7 +563,7 @@ impl Renderer {
     ) -> Result<FillStats> {
         // One environment for every pass: `new Date()` must say the same in each.
         let env = self.env(report);
-        let params = self.with_locale(params);
+        let params = self.with_locale(report, params);
         let page = (report.page_width, report.page_height, report.landscape);
         if format == Format::Odt {
             let stream = odt::OdtStream::new(out, &report.name, page.0, page.1, page.2)?;
@@ -648,7 +653,7 @@ impl Renderer {
         if report.query.is_none() {
             return Err(Error::Data(format!("`{}` has no query to fill it from a database", report.name)));
         }
-        let params = self.with_locale(params);
+        let params = self.with_locale(report, params);
         let resolved = fill::resolve_params(report, params.clone(), &self.env(report))?;
         let conn: &dyn sql::Connection = connection.0.as_ref();
         let mut rows = || sql::query_rows(report, &resolved, conn);
@@ -714,7 +719,7 @@ impl Renderer {
         params: &serde_json::Value,
         format: Format,
     ) -> Result<Vec<u8>> {
-        let params = self.with_locale(params_from_json(report, params)?);
+        let params = self.with_locale(report, params_from_json(report, params)?);
         // Milliseconds since 1970 in the rows are read on the report's clock.
         let zone = match params.get("REPORT_TIME_ZONE") {
             Some(Value::Str(id)) => format::zone::TimeZone::from_param(id)?,
