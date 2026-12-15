@@ -6335,6 +6335,10 @@ impl<'a> Filler<'a> {
     fn finish(&mut self) -> Result<()> {
         let r = self.report;
         self.increment_charts(|i| *i == crate::chart::Increment::Report, Values::Committed)?;
+        if self.flow.is_none() && !r.horizontal {
+            self.summary_paged()?;
+            return self.resolve_pending(|_| true, Values::Committed);
+        }
         match &r.summary {
             None => self.page_footers(true, Values::Committed)?,
             Some(summary) => {
@@ -6391,6 +6395,345 @@ impl<'a> Filler<'a> {
             }
         }
         self.resolve_pending(|_| true, Values::Committed)
+    }
+
+    /// Whether a band prints: its `printWhenExpression`, if any, is true.
+    fn band_prints(&mut self, band: &Band, mode: Values) -> Result<bool> {
+        let Some(pw) = &band.print_when else { return Ok(true) };
+        let record = self.rows.record(mode);
+        let vars: Vec<VarState> = self.ctx_vars(mode).to_vec();
+        let ctx = Ctx {
+            record,
+            report: self.report,
+            params: &self.params,
+            vars: &vars,
+            var_index: &self.var_index,
+            page_number: self.page_number,
+            column_number: self.column as i32 + 1,
+            master: None,
+        };
+        condition(&eval(pw, &ctx, &self.env)?, &self.env)
+    }
+
+    /// The summary of a report filled a page at a time, and the column and page footers of the
+    /// pages it is on, placed as JasperReports does (`JRVerticalFiller.fillSummary`): without a
+    /// last page footer, on the page the body ends on when its break height fits above the
+    /// column and page footers (`fillSummaryNoLastFooterSamePage`), else from the next page
+    /// (`fillSummaryNoLastFooterNewPage`). With one, `fillSummaryWithLastFooterNoPageBands`
+    /// keeps it on the body's page when it fits above the column footer and the last page
+    /// footer; when it only fits above the page footer it stays, and the last page footer goes
+    /// on a page of its own, with the page and column headers; otherwise the last page footer
+    /// ends the body's page and the summary starts the next one (or, where that footer does not
+    /// fit, the body's page takes the page footer and the next page has the page header and the
+    /// last page footer). With `isSummaryWithPageHeaderAndFooter`
+    /// (`fillSummaryWithLastFooterAndPageBands`), the pages before the summary's last take the
+    /// page footer and the last one the last page footer, on a page of its own with the page
+    /// header where the summary ends too low for it. The pages a summary goes on over
+    /// (`fillSummaryOverflow`) have the page header and footer only with
+    /// `isSummaryWithPageHeaderAndFooter`, and never the column header or footer.
+    fn summary_paged(&mut self) -> Result<()> {
+        let r = self.report;
+        let summary = r.summary.as_ref();
+        let printed = match summary {
+            Some(band) => self.band_prints(band, Values::Committed)?,
+            None => false,
+        };
+        let mut rest = SummaryRest {
+            elements: summary.filter(|_| printed).map(|b| b.elements.clone()).unwrap_or_default(),
+            design_h: summary.map_or(0.0, |b| b.height),
+            first: true,
+            done: !printed,
+            prevent: summary.is_some_and(|b| b.split_type == SplitType::Prevent),
+        };
+        let charged = &mut 0;
+        // JasperReports' break height: where a summary with splitType="Immediate" may start (its
+        // first element fits), else its own height; none without a summary.
+        let break_height = summary.map_or(0.0, |b| match b.split_type {
+            SplitType::Immediate => b.elements.iter().map(|e| e.y + e.height).fold(b.height, f32::min),
+            _ => b.height,
+        });
+        let y = self.offset_y;
+        let (body, last_body) = (self.column_footer_top(false), self.column_footer_top(true));
+        let fits = |top: f32| break_height <= top - y + 1e-3;
+        let here = !r.summary_new_page && self.column == 0;
+        let bands = r.summary_with_page_header_and_footer;
+        let bottom = r.page_height - r.margins.bottom;
+        let pf_h = if bands { r.page_footer.as_ref().map_or(0.0, |b| b.height) } else { 0.0 };
+        // The room for the summary on a page of its own.
+        let alone = |f: &Self| bottom - f.offset_y - pf_h;
+        if r.last_page_footer.is_none() {
+            if here && fits(body) {
+                let moved = if printed { self.summary_fill(&mut rest, body - y, true, charged)? } else { Some(false) };
+                self.summary_column_footer(false)?;
+                self.summary_page_footer(false)?;
+                // `None`: it does not fit and may not split, and starts on the next page.
+                let over = moved.unwrap_or(true);
+                self.summary_overflow(&mut rest, over, false, charged)?;
+            } else {
+                self.summary_column_footer(false)?;
+                self.summary_page_footer(false)?;
+                if printed {
+                    self.summary_page(bands)?;
+                    let over = self.summary_fill(&mut rest, alone(self), false, charged)?.unwrap_or(true);
+                    self.summary_overflow(&mut rest, over, false, charged)?;
+                }
+            }
+        } else if bands {
+            if here && fits(body) {
+                if !printed {
+                    // JasperReports 7.1.1 ends the page first when the last page footer would
+                    // cover the body (6.20.6 prints it over).
+                    if y > last_body + 1e-3 {
+                        self.summary_page_break()?;
+                    }
+                    self.summary_column_footer(true)?;
+                    self.summary_page_footer(true)?;
+                } else {
+                    match self.summary_fill(&mut rest, body - y, true, charged)? {
+                        None => {
+                            self.summary_column_footer(false)?;
+                            self.summary_page_footer(false)?;
+                            self.summary_page(true)?;
+                            let over = self.summary_fill(&mut rest, alone(self), false, charged)?.unwrap_or(true);
+                            self.summary_overflow(&mut rest, over, false, charged)?;
+                        }
+                        Some(over) => {
+                            let last = !over && self.offset_y <= last_body + 1e-3;
+                            self.summary_column_footer(last)?;
+                            self.summary_overflow(&mut rest, over, last, charged)?;
+                        }
+                    }
+                }
+            } else if self.column == 0 && y <= last_body + 1e-3 && !printed {
+                self.summary_column_footer(true)?;
+                self.summary_page_footer(true)?;
+            } else {
+                self.summary_column_footer(false)?;
+                self.summary_page_footer(false)?;
+                self.summary_page(true)?;
+                let over = printed && self.summary_fill(&mut rest, alone(self), false, charged)?.unwrap_or(true);
+                self.summary_overflow(&mut rest, over, false, charged)?;
+            }
+        } else if here && fits(last_body) {
+            let moved = if printed { self.summary_fill(&mut rest, last_body - y, true, charged)? } else { Some(false) };
+            self.summary_column_footer(true)?;
+            self.summary_page_footer(true)?;
+            let over = match moved {
+                None => {
+                    self.summary_page(false)?;
+                    self.summary_fill(&mut rest, alone(self), false, charged)?.unwrap_or(true)
+                }
+                Some(over) => over,
+            };
+            self.summary_overflow(&mut rest, over, true, charged)?;
+        } else if here && fits(body) {
+            // It fits above the page footer, not above the last page footer.
+            if !printed {
+                if y > last_body + 1e-3 {
+                    self.summary_page_break()?;
+                }
+                self.summary_column_footer(true)?;
+                self.summary_page_footer(true)?;
+                return Ok(());
+            }
+            let over = match self.summary_fill(&mut rest, body - y, true, charged)? {
+                None if y <= last_body + 1e-3 => {
+                    self.summary_column_footer(true)?;
+                    self.summary_page_footer(true)?;
+                    self.summary_page(false)?;
+                    self.summary_fill(&mut rest, alone(self), false, charged)?.unwrap_or(true)
+                }
+                None => {
+                    self.summary_page_break()?;
+                    let over = self.summary_fill(&mut rest, last_body - self.offset_y, false, charged)?.unwrap_or(true);
+                    self.summary_column_footer(true)?;
+                    self.summary_page_footer(true)?;
+                    over
+                }
+                Some(over) => {
+                    self.summary_page_break()?;
+                    let over = over && self.summary_fill(&mut rest, last_body - self.offset_y, false, charged)?.unwrap_or(true);
+                    self.summary_column_footer(true)?;
+                    self.summary_page_footer(true)?;
+                    over
+                }
+            };
+            self.summary_overflow(&mut rest, over, true, charged)?;
+        } else if self.column == 0 && y <= last_body + 1e-3 {
+            self.summary_column_footer(true)?;
+            self.summary_page_footer(true)?;
+            if printed {
+                self.summary_page(false)?;
+                let over = self.summary_fill(&mut rest, alone(self), false, charged)?.unwrap_or(true);
+                self.summary_overflow(&mut rest, over, true, charged)?;
+            }
+        } else {
+            // The last page footer does not fit under the body: the body's page takes the page
+            // footer, and the next one the page header and the last page footer, without the
+            // column footer.
+            self.summary_column_footer(false)?;
+            self.summary_page_footer(false)?;
+            self.summary_page(true)?;
+            if r.summary_new_page {
+                self.summary_page_footer(true)?;
+                if printed {
+                    self.summary_page(false)?;
+                    let over = self.summary_fill(&mut rest, alone(self), false, charged)?.unwrap_or(true);
+                    self.summary_overflow(&mut rest, over, true, charged)?;
+                }
+            } else {
+                let over = printed && self.summary_fill(&mut rest, last_body - self.offset_y, false, charged)?.unwrap_or(true);
+                self.summary_page_footer(true)?;
+                self.summary_overflow(&mut rest, over, true, charged)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Where the column footer starts on the page (JRVerticalFiller's `columnFooterOffsetY`),
+    /// above the page footer, or with `last` above the last page footer (none: the bottom
+    /// margin, `lastPageColumnFooterOffsetY`).
+    fn column_footer_top(&self, last: bool) -> f32 {
+        let r = self.report;
+        let footer = if last { r.last_page_footer.as_ref() } else { r.page_footer.as_ref() };
+        r.page_height - r.margins.bottom - footer.map_or(0.0, |b| b.height) - r.column_footer.as_ref().map_or(0.0, |b| b.height)
+    }
+
+    /// Prints what of the summary fits in `space` points under the current position
+    /// (JRFillBand.fill, then fillBand): `Some(true)` when part of it goes on after it
+    /// (willOverflow), `Some(false)` when it is all printed. With `may_move`, a summary with
+    /// splitType="Prevent" that does not fit and is not at the top of the page prints nothing
+    /// and gives `None`: it moves on whole.
+    fn summary_fill(&mut self, rest: &mut SummaryRest, space: f32, may_move: bool, charged: &mut usize) -> Result<Option<bool>> {
+        if rest.done {
+            return Ok(Some(false));
+        }
+        let mode = Values::Committed;
+        let full = self.once(charged, |f| f.layout_if_fits(&rest.elements, rest.design_h, mode, space))?;
+        if full.height <= space + 1e-3 {
+            let (y, h) = (self.offset_y, full.height);
+            self.emit(full, y);
+            self.offset_y += h;
+            self.page_has_content = true;
+            rest.done = true;
+            return Ok(Some(false));
+        }
+        if may_move && rest.first && rest.prevent && self.page_has_content {
+            return Ok(None);
+        }
+        let part = self.cut(charged, &rest.elements, rest.design_h, mode, space)?;
+        if part.items.is_empty() && !self.page_has_content {
+            // Nothing fits even on an empty page: print it whole rather than loop forever.
+            let full = self.whole(charged, full, &rest.elements, rest.design_h, mode)?;
+            let (y, h) = (self.offset_y, full.height);
+            self.emit(full, y);
+            self.offset_y += h;
+            self.page_has_content = true;
+            rest.done = true;
+            return Ok(Some(false));
+        }
+        let mut next = part.rest.clone().unwrap_or_default();
+        let keep_top = part.rest_reprints;
+        let y = self.offset_y;
+        self.emit(part, y);
+        // A band that goes on takes all the room it was given.
+        self.offset_y = y + space;
+        self.page_has_content = true;
+        rest.first = false;
+        let moved = if keep_top { 0.0 } else { move_to_top(&mut next) };
+        rest.design_h = (rest.design_h - moved).max(0.0);
+        // What was left was only design height: the next page has nothing of it.
+        rest.done = next.is_empty();
+        rest.elements = next;
+        Ok(Some(true))
+    }
+
+    /// The column footer where the summary's page ends (fillColumnFooter): above the page
+    /// footer, or the last page footer with `last`, or right under the content when it floats.
+    /// What follows goes under it.
+    fn summary_column_footer(&mut self, last: bool) -> Result<()> {
+        let r = self.report;
+        let top = if r.float_column_footer { self.offset_y } else { self.column_footer_top(last) };
+        let pf_h = self.page_footer_band(last).map_or(0.0, |b| b.height);
+        self.column_footer(Values::Committed, pf_h)?;
+        self.offset_y = top + r.column_footer.as_ref().map_or(0.0, |b| b.height);
+        Ok(())
+    }
+
+    /// The page footer of a page the summary is on (fillPageFooter), or the last page footer
+    /// with `last` when there is one; the page's own values are known then.
+    fn summary_page_footer(&mut self, last: bool) -> Result<()> {
+        if self.footers_done {
+            return Ok(());
+        }
+        self.footers_done = true;
+        let mode = Values::Committed;
+        self.increment_charts(|i| *i == crate::chart::Increment::Page, mode)?;
+        let r = self.report;
+        if let Some(pf) = self.page_footer_band(last) {
+            if let Some(l) = self.layout_footer(pf, mode)? {
+                self.emit(l, r.page_height - r.margins.bottom - pf.height);
+            }
+        }
+        self.resolve_pending(|t| matches!(t.time, EvaluationTime::Page | EvaluationTime::Column), mode)
+    }
+
+    /// A new page for the summary (addPage): the page before ends, with or without its page
+    /// footer, and the new one has only the page header, with `header` (fillPageHeader), and
+    /// never the column header.
+    fn summary_page(&mut self, header: bool) -> Result<()> {
+        if !self.footers_done {
+            self.footers_done = true;
+            let mode = Values::Committed;
+            self.increment_charts(|i| *i == crate::chart::Increment::Page, mode)?;
+            self.resolve_pending(|t| matches!(t.time, EvaluationTime::Page | EvaluationTime::Column), mode)?;
+        }
+        self.new_page()?;
+        if let Some(b) = self.report.page_header.as_ref().filter(|_| header) {
+            self.print_band_at_offset(b, Values::Committed)?;
+        }
+        self.column_top = self.offset_y;
+        Ok(())
+    }
+
+    /// A page break before the last page footer (fillPageBreak, which does not print the
+    /// groups' headers again): the column and page footers, then the page and column headers.
+    fn summary_page_break(&mut self) -> Result<()> {
+        self.summary_column_footer(false)?;
+        self.summary_page_footer(false)?;
+        self.new_page()?;
+        let starting = self.starting_group.replace(0);
+        let printed = self.page_headers();
+        self.starting_group = starting;
+        printed
+    }
+
+    /// The pages a summary goes on over (fillSummaryOverflow), after it printed what fits:
+    /// `over` when some of it is left. They have the page header and footer only with
+    /// `isSummaryWithPageHeaderAndFooter`, the page footer `last` chooses, and then the last
+    /// page footer on the last one, on a page of its own when the summary ends too low for it.
+    fn summary_overflow(&mut self, rest: &mut SummaryRest, mut over: bool, mut last: bool, charged: &mut usize) -> Result<()> {
+        let r = self.report;
+        let bands = r.summary_with_page_header_and_footer;
+        let bottom = r.page_height - r.margins.bottom;
+        let pf_h = if bands { r.page_footer.as_ref().map_or(0.0, |b| b.height) } else { 0.0 };
+        while over {
+            if bands {
+                self.summary_page_footer(last)?;
+            }
+            self.summary_page(bands)?;
+            over = self.summary_fill(rest, bottom - self.offset_y - pf_h, false, charged)?.unwrap_or(true);
+        }
+        if bands {
+            if self.offset_y > bottom - r.last_page_footer.as_ref().map_or(0.0, |b| b.height) + 1e-3 {
+                self.summary_page_footer(last)?;
+                self.summary_page(true)?;
+            }
+            last |= r.last_page_footer.is_some();
+            self.summary_page_footer(last)?;
+        }
+        self.footers_done = true;
+        Ok(())
     }
 
     /// Prints a summary that may not fit the rest of the page, splitting it as JasperReports
@@ -6458,6 +6801,19 @@ impl<'a> Filler<'a> {
         }
         Ok(())
     }
+}
+
+/// What is left to print of a summary that goes on over pages (see `Filler::summary_paged`).
+struct SummaryRest {
+    /// Its elements still to print, moved up to the top, and its design height with them.
+    elements: Vec<Element>,
+    design_h: f32,
+    /// Nothing of it is printed yet.
+    first: bool,
+    /// All of it is printed (or it does not print).
+    done: bool,
+    /// splitType="Prevent".
+    prevent: bool,
 }
 
 /// Fills `report` with `records` and `params` into a print document.

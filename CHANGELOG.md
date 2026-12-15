@@ -6,6 +6,21 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 
 ## Unreleased
 
+- A summary in a report with a last page footer goes where JasperReports puts it (#201). It stays
+  under the detail when it fits above the column footer and the last page footer, which then end
+  that page even when the summary goes on over the next pages (the page footer was printed
+  there). One that only fits above the page footer stays with the page footer, and the last page
+  footer gets a page of its own with the page and column headers. One that does not fit starts
+  the next page after the last page footer, or, where the last page footer does not fit under
+  the detail, after the page footer, the next page then having the page header and the last page
+  footer. With `isSummaryWithPageHeaderAndFooter`, the summary's pages take the page footer and
+  its last page the last page footer, on a page of its own with the page header when the summary
+  ends too low for it. Checked against JasperReports 6.20.6 and 7.1.1 with fixture
+  `92-summary-last-page-footer` and 25 variations of it.
+- Summaries with `isSummaryWithPageHeaderAndFooter` no longer print the column header and column
+  footer on the pages they go on over (only the page header and footer), and a summary that does
+  not print (`printWhenExpression` false) with `isSummaryNewPage` no longer leaves an empty page,
+  as in JasperReports 6.20.6 and 7.1.1.
 - `REPORT_LOCALE` supplied as a parameter controls number and date formatting, taking
   precedence over the renderer or CLI locale, including in nested reports (#264).
 - `migrate` looks in the parent folder for resources when a template is named from the working directory (#206).
