@@ -1,0 +1,134 @@
+[
+ {
+  "order": "ORD-1001",
+  "customer": "Grupo Ramos",
+  "lines": [
+   {
+    "product": "Portland cement 42.5 kg",
+    "qty": 1
+   },
+   {
+    "product": "Rebar 3/8 in, 6 m",
+    "qty": 8
+   },
+   {
+    "product": "Concrete blocks 6 in",
+    "qty": 15
+   },
+   {
+    "product": "Sand, cubic metre",
+    "qty": 22
+   },
+   {
+    "product": "Gravel, cubic metre",
+    "qty": 6
+   },
+   {
+    "product": "PVC pipe 4 in, 6 m",
+    "qty": 13
+   },
+   {
+    "product": "Ceramic floor tile 60x60",
+    "qty": 20
+   },
+   {
+    "product": "Tile adhesive 20 kg",
+    "qty": 4
+   },
+   {
+    "product": "Acrylic waterproofing, 5 gal",
+    "qty": 11
+   },
+   {
+    "product": "Wire mesh 6x6",
+    "qty": 18
+   },
+   {
+    "product": "Galvanized nails 3 in, 25 lb",
+    "qty": 2
+   },
+   {
+    "product": "Wood boards 1x10, 10 ft",
+    "qty": 9
+   },
+   {
+    "product": "Paint, satin white, 5 gal",
+    "qty": 16
+   },
+   {
+    "product": "Electrical wire 12 AWG, 100 m",
+    "qty": 23
+   },
+   {
+    "product": "Breaker 20 A",
+    "qty": 7
+   },
+   {
+    "product": "Junction boxes",
+    "qty": 14
+   },
+   {
+    "product": "Door hinges 3.5 in",
+    "qty": 21
+   },
+   {
+    "product": "Padlocks 50 mm",
+    "qty": 5
+   },
+   {
+    "product": "Wheelbarrow",
+    "qty": 12
+   },
+   {
+    "product": "Shovels",
+    "qty": 19
+   },
+   {
+    "product": "Measuring tape 8 m",
+    "qty": 3
+   },
+   {
+    "product": "Safety helmets",
+    "qty": 10
+   },
+   {
+    "product": "Work gloves, pair",
+    "qty": 17
+   },
+   {
+    "product": "Silicone sealant",
+    "qty": 1
+   }
+  ]
+ },
+ {
+  "order": "ORD-1002",
+  "customer": "Constructora del Este",
+  "lines": [
+   {
+    "product": "Portland cement 42.5 kg",
+    "qty": 2
+   },
+   {
+    "product": "Rebar 3/8 in, 6 m",
+    "qty": 7
+   },
+   {
+    "product": "Concrete blocks 6 in",
+    "qty": 12
+   },
+   {
+    "product": "Sand, cubic metre",
+    "qty": 17
+   },
+   {
+    "product": "Gravel, cubic metre",
+    "qty": 5
+   },
+   {
+    "product": "PVC pipe 4 in, 6 m",
+    "qty": 10
+   }
+  ]
+ }
+]

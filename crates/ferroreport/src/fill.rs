@@ -4754,6 +4754,8 @@ struct Filler<'a> {
     offset_y: f32,
     /// Something other than page/column headers was printed on the current page.
     page_has_content: bool,
+    /// The title is on the current page, above its columns (see [`Filler::page_used`]).
+    under_title: bool,
     pending: Vec<Pending>,
     /// Elements evaluated at the end of the report ("page X of Y"), kept apart so the
     /// checks made on every page and group do not walk them.
@@ -5194,6 +5196,13 @@ impl<'a> Filler<'a> {
         Ok(Some(layout))
     }
 
+    /// Whether something is on the current page or column that the next one would not have
+    /// above its bands: a band of the body, or the title. A band that does not fit under it
+    /// goes on the next page or column rather than split here.
+    fn page_used(&self) -> bool {
+        self.page_has_content || self.under_title
+    }
+
     /// Whether `band` prints: its printWhenExpression, with the values of `mode`.
     fn band_prints(&self, band: &Band, mode: Values) -> Result<bool> {
         let Some(pw) = &band.print_when else { return Ok(true) };
@@ -5285,11 +5294,12 @@ impl<'a> Filler<'a> {
     }
 
     /// Lays out what fits of `elements` in `space`. Where nothing fits on a page that has
-    /// nothing on it yet, tables, lists and subreports whose own height does not fit split
-    /// there all the same, rather than wait for a page with more room that never comes.
+    /// nothing on it yet, not even the title, tables, lists and subreports whose own height
+    /// does not fit split there all the same, rather than wait for a page with more room that
+    /// never comes.
     fn cut(&mut self, charged: &mut usize, elements: &[Element], design_h: f32, mode: Values, space: f32) -> Result<BandLayout> {
         let part = self.once(charged, |f| f.layout_elems(elements, design_h, mode, Some(space)))?;
-        if !part.items.is_empty() || self.page_has_content {
+        if !part.items.is_empty() || self.page_used() {
             return Ok(part);
         }
         self.split_tall = true;
@@ -5606,6 +5616,7 @@ impl<'a> Filler<'a> {
         self.column = 0;
         self.offset_y = self.report.margins.top;
         self.page_has_content = false;
+        self.under_title = false;
         self.ended_old = true;
         self.footers_done = false;
         if self.page_number > 1 {
@@ -5660,6 +5671,7 @@ impl<'a> Filler<'a> {
             let (y, h) = (self.offset_y, full.height);
             self.emit(full, y);
             self.offset_y += h;
+            self.under_title = self.flow.is_none() && h > 0.0;
             return Ok(());
         }
         let mut elements: Vec<Element> = band.elements.clone();
@@ -5841,7 +5853,7 @@ impl<'a> Filler<'a> {
         let r = self.report;
         let cell_h: f32 = r.detail.iter().map(|b| b.height).sum();
         if self.row.is_none() {
-            if self.page_has_content && self.offset_y + cell_h > self.body_limit() + 1e-3 {
+            if self.page_used() && self.offset_y + cell_h > self.body_limit() + 1e-3 {
                 self.page_break(Values::Committed)?;
             }
             self.row = Some((self.offset_y, 0.0));
@@ -5962,12 +5974,17 @@ impl<'a> Filler<'a> {
                 self.in_column = true;
                 return Ok(());
             }
-            let may_split = !self.page_has_content
-                || match band.split_type {
-                    SplitType::Prevent => false,
-                    SplitType::Stretch => design_h <= space + 1e-3,
-                    SplitType::Immediate => true,
-                };
+            // JasperReports moves the band to the next column or page when its break height does
+            // not fit (a fresh page has more room only when something is above it here), and a
+            // band with splitType="Prevent" that would split unless it is the first band of the
+            // column (JRFillBand.isSplitTypePreventInhibited: the title and the headers are not
+            // bands of the column).
+            let need = match band.split_type {
+                SplitType::Immediate => elements.iter().map(|e| e.y + e.height).fold(design_h, f32::min),
+                _ => design_h,
+            };
+            let may_split =
+                !((self.page_used() && need > space + 1e-3) || (self.page_has_content && band.split_type == SplitType::Prevent));
             if !may_split {
                 self.in_column = false;
                 self.column_break_to(self.break_values(mode), mode)?;
@@ -5977,7 +5994,7 @@ impl<'a> Filler<'a> {
             let part = self.cut(&mut charged, &elements, design_h, mode, space)?;
             let rest = part.rest.clone().unwrap_or_default();
             let keep_top = part.rest_reprints;
-            if part.items.is_empty() && !self.page_has_content {
+            if part.items.is_empty() && !self.page_used() {
                 // Nothing fits even on an empty page: print it whole rather than loop forever.
                 let full = self.whole(&mut charged, full, &elements, design_h, mode)?;
                 let (y, h) = (self.offset_y, full.height);
@@ -6224,19 +6241,21 @@ impl<'a> Filler<'a> {
             let header_h: f32 = g.header.iter().map(|b| b.height).sum();
             let remaining = self.body_limit() - self.offset_y;
             let ended = self.break_values(Values::Committed);
+            // A new page or column for the group only after a band of the body (JasperReports'
+            // isNewPage and isNewColumn); for room, under the title too.
             if self.page_has_content && g.start_new_page {
                 self.page_break_to(ended, Values::Committed)?;
-            } else if self.page_has_content
-                && (g.start_new_column
-                    || (g.min_height_to_start_new_page > 0.0 && remaining < g.min_height_to_start_new_page)
-                    || remaining < header_h.min(1.0))
+            } else if (self.page_has_content && g.start_new_column)
+                || (self.page_used()
+                    && ((g.min_height_to_start_new_page > 0.0 && remaining < g.min_height_to_start_new_page)
+                        || remaining < header_h.min(1.0)))
             {
                 self.column_break_to(ended, Values::Committed)?;
             } else if let Some(first) = g.header.first() {
                 // The first band of the header that does not fit goes to the next page before
                 // the group starts (JRVerticalFiller.fillGroupHeader): that page ends with the
                 // group that ended.
-                if self.page_has_content
+                if self.page_used()
                     && break_height(first) > self.body_limit() - self.offset_y + 1e-3
                     && self.band_prints(first, Values::Committed)?
                 {
@@ -6530,7 +6549,7 @@ impl<'a> Filler<'a> {
             let part = self.cut(charged, &elements, design_h, mode, space)?;
             let rest = part.rest.clone().unwrap_or_default();
             let keep_top = part.rest_reprints;
-            if part.items.is_empty() && !self.page_has_content {
+            if part.items.is_empty() && !self.page_used() {
                 // Nothing fits even on an empty page: print it whole rather than loop forever.
                 let full = self.whole(charged, full, &elements, design_h, mode)?;
                 let (y, h) = (self.offset_y, full.height);
@@ -6977,6 +6996,7 @@ fn new_filler<'a>(
         page_number: 0,
         offset_y: 0.0,
         page_has_content: false,
+        under_title: false,
         pending: Vec::new(),
         pending_final: Vec::new(),
         footers_done: false,
