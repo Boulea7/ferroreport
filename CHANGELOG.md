@@ -6,6 +6,12 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 
 ## Unreleased
 
+- HTML text breaks lines where JasperReports does (its `HtmlEditorKitMarkupProcessor`, 6.20.6
+  and 7.1.1): an empty `<p>` is a line break of its own (`<p></p>` is one empty line,
+  `<p>x</p><p></p>` two lines), every `<br/>` but the last thing in the text breaks the line
+  (`x<br/><br/>` is two lines, `<br/><br/>` one), and the line breaks at the end are kept, so
+  stretching HTML texts are as tall as in JasperReports. A text that is a single line break is
+  one line high in styled and HTML markup too, as in plain text. Fixture 96 (#266).
 - The report property `net.sf.jasperreports.default.timezone` (in the template, or in a
   `jasperreports.properties` among the resources) sets the time zone a report fills in when it is
   given no `REPORT_TIME_ZONE`, as in JasperReports 6.20.6 and 7.1.1. It wins over `--time-zone`

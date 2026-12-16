@@ -979,7 +979,8 @@ fn printed_text(
         TextForm::Styled(st) => {
             let (k, total, rest) = crate::rich::lines_that_fit_in(&st, fonts, te, w, ch);
             let mut out = st.text;
-            if k < total {
+            // A lone line break is one line high (see `layout_elements`): it fits whole.
+            if k < total && out != "\n" {
                 out.truncate(rest);
                 if out.ends_with('\n') {
                     out.pop();
@@ -2007,8 +2008,12 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                         let text = tv.text;
                         if te.stretch && !no_characters(te, el.forecolor, &text) {
                             // A text that is one line break is one empty line in JasperReports'
-                            // TextMeasurer (its first and last paragraph are the same), not two.
-                            let lone_break = te.markup == crate::rich::Markup::None && text.replace("\r\n", "\n") == "\n";
+                            // TextMeasurer (its first and last paragraph are the same), not two:
+                            // its markup's too (HTML's `<p></p>` or `<br/><br/>`).
+                            let lone_break = match te.markup {
+                                crate::rich::Markup::None => text.replace("\r\n", "\n") == "\n",
+                                markup => crate::rich::parse(&text, &run_style(te, el.forecolor), markup).text == "\n",
+                            };
                             let measured = if lone_break { "" } else { text.as_str() };
                             let (_, mut needed) =
                                 text_item(le.fonts, te, el.forecolor, 0.0, 0.0, el.width, el.height, measured, false);

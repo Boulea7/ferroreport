@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Empty paragraphs and repeated line breaks in HTML text (#266), stretching, one per row with
+     its HTML on the left. JasperReports (HtmlEditorKitMarkupProcessor over Swing's
+     HTMLDocument) makes an empty <p> a line break of its own, breaks the line at every <br/>
+     but the last thing in the text, starts text that follows a paragraph on a new line unless
+     a <br/> or a list came just before, and keeps the line breaks at the end; a text that is
+     only one line break is one line high. -->
+<jasperReport xmlns="http://jasperreports.sourceforge.net/jasperreports" name="html_empty_paragraphs" pageWidth="595" pageHeight="842" columnWidth="555" leftMargin="20" rightMargin="20" topMargin="20" bottomMargin="20">
+	<style name="Default" isDefault="true" fontName="DejaVu Sans" fontSize="7"/>
+	<field name="html" class="java.lang.String"/>
+	<detail>
+		<band height="12">
+			<textField isStretchWithOverflow="true"><reportElement x="0" y="1" width="250" height="10"/><textFieldExpression><![CDATA[$F{html}]]></textFieldExpression></textField>
+			<textField isStretchWithOverflow="true"><reportElement x="260" y="1" width="200" height="10"/><box><pen lineWidth="0.5"/></box><textElement markup="html"/><textFieldExpression><![CDATA[$F{html}]]></textFieldExpression></textField>
+		</band>
+	</detail>
+</jasperReport>
