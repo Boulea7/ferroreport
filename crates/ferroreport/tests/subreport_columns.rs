@@ -29,7 +29,8 @@ fn fixture(name: &str) -> PathBuf {
 
 /// The lines of each page of a fixture, its template given (`spacer`: a band that tall first).
 fn pages(dir: &Path, spacer: Option<u32>) -> Vec<Vec<Line>> {
-    let mut template = std::fs::read_to_string(dir.join("report.jrxml")).unwrap();
+    // Git may check the template out with CRLF line endings (Windows).
+    let mut template = std::fs::read_to_string(dir.join("report.jrxml")).unwrap().replace("\r\n", "\n");
     if let Some(h) = spacer {
         let band = format!(
             "<detail>\n\t\t<band height=\"{h}\"><staticText><reportElement x=\"0\" y=\"0\" width=\"380\" height=\"14\"/><text><![CDATA[Spacer]]></text></staticText></band>\n"
