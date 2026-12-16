@@ -56,6 +56,20 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
   footer on the pages they go on over (only the page header and footer), and a summary that does
   not print (`printWhenExpression` false) with `isSummaryNewPage` no longer leaves an empty page,
   as in JasperReports 6.20.6 and 7.1.1.
+- A page that ends between a group's footer and the next group's header (the header does not
+  fit, `isStartNewPage`, `minHeightToStartNewPage`) now ends with the group that ended there, as
+  JasperReports 6.20.6 and 7.1.1 end it: texts with `evaluationTime="Group"` in the page and
+  column footers show that group (they showed the next one), and the footers' other texts its
+  values and last record (they showed the next group's first record and its variables starting
+  again) (#197).
+- A band that does not fit under the title now goes to the next page as JasperReports moves it,
+  instead of splitting there: the title counts as something on the page, as a band printed
+  before does (the page and column headers still do not). This applies to detail bands (a 230
+  point title followed by a 280 point band holding a table: page 2 on, not page 1), group
+  headers that do not fit or whose `minHeightToStartNewPage` is not left, and rows of
+  `printOrder="Horizontal"` reports. Also, a band with `splitType="Immediate"` whose first
+  element does not fit where it would start now goes to the next page whole, as in
+  JasperReports, rather than leaving an empty piece of itself on the page (#200).
 - `REPORT_LOCALE` supplied as a parameter controls number and date formatting, taking
   precedence over the renderer or CLI locale, including in nested reports (#264).
 - `migrate` looks in the parent folder for resources when a template is named from the working directory (#206).

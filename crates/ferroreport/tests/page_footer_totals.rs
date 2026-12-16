@@ -379,3 +379,27 @@ fn page_evaluated_rows_of_a_split_table_show_the_total_where_their_page_ends() {
     assert_eq!(after(&pages[1], "Item 24", 2), ["20", "302"]);
     assert_eq!(after(&pages[2], "Item 30", 2), ["30", "389"]);
 }
+
+/// A report whose pages end between a group's footer and the next group's header (#197): its
+/// page footer's texts with `evaluationTime="Group"` show the group that ended on the page, and
+/// its other texts the values where that group ended, as JasperReports 6.20.6 and 7.1.1 print
+/// them. Page 1 ends before the header of the next category, page 2 before the region's
+/// footer (after the category's), page 3 in the middle of a category.
+#[test]
+fn page_footer_group_texts_show_the_group_that_ended_on_the_page() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/94-group-time-page-footer");
+    let pages = fixture_pages(&dir, &std::fs::read_to_string(dir.join("report.jrxml")).unwrap());
+    let footers: Vec<Vec<&String>> = pages
+        .iter()
+        .map(|p| p.iter().filter(|t| t.contains("ends with") || t.starts_with("At the page end")).collect())
+        .collect();
+    assert_eq!(
+        footers,
+        [
+            ["Category Tools ends with 126", "Region North ends with 243", "At the page end: Tools 126"],
+            ["Category Paint ends with 21", "Region North ends with 243", "At the page end: Paint 21"],
+            ["Category Lights ends with 92", "Region South ends with 110", "At the page end: Lights 17"],
+            ["Category Lights ends with 92", "Region South ends with 110", "At the page end: Lights 92"],
+        ]
+    );
+}

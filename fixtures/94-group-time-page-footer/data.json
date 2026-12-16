@@ -1,0 +1,176 @@
+[
+ {
+  "region": "North",
+  "category": "Tools",
+  "item": "Tools item 1",
+  "amount": 10
+ },
+ {
+  "region": "North",
+  "category": "Tools",
+  "item": "Tools item 2",
+  "amount": 12
+ },
+ {
+  "region": "North",
+  "category": "Tools",
+  "item": "Tools item 3",
+  "amount": 14
+ },
+ {
+  "region": "North",
+  "category": "Tools",
+  "item": "Tools item 4",
+  "amount": 16
+ },
+ {
+  "region": "North",
+  "category": "Tools",
+  "item": "Tools item 5",
+  "amount": 18
+ },
+ {
+  "region": "North",
+  "category": "Tools",
+  "item": "Tools item 6",
+  "amount": 20
+ },
+ {
+  "region": "North",
+  "category": "Tools",
+  "item": "Tools item 7",
+  "amount": 17
+ },
+ {
+  "region": "North",
+  "category": "Tools",
+  "item": "Tools item 8",
+  "amount": 10
+ },
+ {
+  "region": "North",
+  "category": "Tools",
+  "item": "Tools item 9",
+  "amount": 9
+ },
+ {
+  "region": "North",
+  "category": "Garden",
+  "item": "Garden item 1",
+  "amount": 11
+ },
+ {
+  "region": "North",
+  "category": "Garden",
+  "item": "Garden item 2",
+  "amount": 13
+ },
+ {
+  "region": "North",
+  "category": "Garden",
+  "item": "Garden item 3",
+  "amount": 15
+ },
+ {
+  "region": "North",
+  "category": "Garden",
+  "item": "Garden item 4",
+  "amount": 17
+ },
+ {
+  "region": "North",
+  "category": "Garden",
+  "item": "Garden item 5",
+  "amount": 19
+ },
+ {
+  "region": "North",
+  "category": "Garden",
+  "item": "Garden item 6",
+  "amount": 21
+ },
+ {
+  "region": "North",
+  "category": "Paint",
+  "item": "Paint item 1",
+  "amount": 5
+ },
+ {
+  "region": "North",
+  "category": "Paint",
+  "item": "Paint item 2",
+  "amount": 16
+ },
+ {
+  "region": "South",
+  "category": "Tools",
+  "item": "Tools item 1",
+  "amount": 3
+ },
+ {
+  "region": "South",
+  "category": "Tools",
+  "item": "Tools item 2",
+  "amount": 4
+ },
+ {
+  "region": "South",
+  "category": "Tools",
+  "item": "Tools item 3",
+  "amount": 5
+ },
+ {
+  "region": "South",
+  "category": "Tools",
+  "item": "Tools item 4",
+  "amount": 6
+ },
+ {
+  "region": "South",
+  "category": "Lights",
+  "item": "Lights item 1",
+  "amount": 8
+ },
+ {
+  "region": "South",
+  "category": "Lights",
+  "item": "Lights item 2",
+  "amount": 9
+ },
+ {
+  "region": "South",
+  "category": "Lights",
+  "item": "Lights item 3",
+  "amount": 10
+ },
+ {
+  "region": "South",
+  "category": "Lights",
+  "item": "Lights item 4",
+  "amount": 11
+ },
+ {
+  "region": "South",
+  "category": "Lights",
+  "item": "Lights item 5",
+  "amount": 12
+ },
+ {
+  "region": "South",
+  "category": "Lights",
+  "item": "Lights item 6",
+  "amount": 13
+ },
+ {
+  "region": "South",
+  "category": "Lights",
+  "item": "Lights item 7",
+  "amount": 14
+ },
+ {
+  "region": "South",
+  "category": "Lights",
+  "item": "Lights item 8",
+  "amount": 15
+ }
+]

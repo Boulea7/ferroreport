@@ -4877,6 +4877,8 @@ struct Filler<'a> {
     offset_y: f32,
     /// Something other than page/column headers was printed on the current page.
     page_has_content: bool,
+    /// The title is on the current page, above its columns (see [`Filler::page_used`]).
+    under_title: bool,
     pending: Vec<Pending>,
     /// Elements evaluated at the end of the report ("page X of Y"), kept apart so the
     /// checks made on every page and group do not walk them.
@@ -4908,6 +4910,23 @@ struct Filler<'a> {
     repeated: HashMap<usize, String>,
     /// Groups that changed with the current record (until its first detail band prints).
     changed_groups: Vec<String>,
+    /// The outermost group that changed with the current record, until the next record is
+    /// read (JasperReports' `JRFillGroup.hasChanged`): the groups from it on have ended.
+    rupture: Option<usize>,
+    /// Whether each group's footer has printed since its header last started
+    /// (`JRFillGroup.isFooterPrinted`): a page or column that ends between the two settles
+    /// the texts evaluated with the group that ended.
+    footer_printed: Vec<bool>,
+    /// The variables as the group footers left them, while the groups that ended start again,
+    /// their headers print and the first record of the new ones: the values JasperReports
+    /// ends a page with then (`JRExpression.EVALUATION_OLD`: a group's own variables keep
+    /// their old value when it starts again, a page's and column's do not).
+    old_vars: Option<Vec<VarState>>,
+    /// The last band printed in this column was printed with the values of the record before
+    /// (`Values::Old`, group footers), or nothing has printed in it yet: a page or column that
+    /// ends before the next band ends with those values (JasperReports'
+    /// `!isCrtRecordOnColumn`).
+    ended_old: bool,
     /// Charts of the report and the data collected for each (by chart id).
     charts: Vec<&'a crate::chart::ChartElement>,
     chart_data: HashMap<usize, crate::chart::DataState>,
@@ -4990,8 +5009,9 @@ struct FlowMark {
 
 impl<'a> Filler<'a> {
     fn ctx_vars(&self, mode: Values) -> &[VarState] {
-        match (mode, &self.estimated) {
-            (Values::Estimated, Some(e)) => e,
+        match (mode, &self.estimated, &self.old_vars) {
+            (Values::Estimated, Some(e), _) => e,
+            (Values::Old, _, Some(old)) => old,
             _ => &self.committed,
         }
     }
@@ -5214,6 +5234,13 @@ impl<'a> Filler<'a> {
                 if stepped {
                     self.stepped[i] = Some(vars[i].clone());
                 }
+                // A page's or column's variables start again for the old values too
+                // (JRCalculator.initializeVariable sets their old value); a group's keep theirs.
+                if let Some(old) =
+                    self.old_vars.as_mut().filter(|_| matches!(self.defs[i].reset, ResetType::Page | ResetType::Column))
+                {
+                    old[i] = vars[i].clone();
+                }
             }
         }
         self.committed = vars;
@@ -5312,6 +5339,29 @@ impl<'a> Filler<'a> {
         Ok(Some(layout))
     }
 
+    /// Whether something is on the current page or column that the next one would not have
+    /// above its bands: a band of the body, or the title. A band that does not fit under it
+    /// goes on the next page or column rather than split here.
+    fn page_used(&self) -> bool {
+        self.page_has_content || self.under_title
+    }
+
+    /// Whether `band` prints: its printWhenExpression, with the values of `mode`.
+    fn band_prints(&self, band: &Band, mode: Values) -> Result<bool> {
+        let Some(pw) = &band.print_when else { return Ok(true) };
+        let ctx = Ctx {
+            record: self.rows.record(mode),
+            report: self.report,
+            params: &self.params,
+            vars: self.ctx_vars(mode),
+            var_index: &self.var_index,
+            page_number: self.page_number,
+            column_number: self.column as i32 + 1,
+            master: None,
+        };
+        condition(&eval(pw, &ctx, &self.env)?, &self.env)
+    }
+
     /// Lays out a list of elements (a band or the continuation of a split band).
     fn layout_elems(&mut self, elements: &[Element], design_h: f32, mode: Values, avail: Option<f32>) -> Result<BandLayout> {
         self.lay_out_elems(elements, design_h, mode, avail, false)
@@ -5387,11 +5437,12 @@ impl<'a> Filler<'a> {
     }
 
     /// Lays out what fits of `elements` in `space`. Where nothing fits on a page that has
-    /// nothing on it yet, tables, lists and subreports whose own height does not fit split
-    /// there all the same, rather than wait for a page with more room that never comes.
+    /// nothing on it yet, not even the title, tables, lists and subreports whose own height
+    /// does not fit split there all the same, rather than wait for a page with more room that
+    /// never comes.
     fn cut(&mut self, charged: &mut usize, elements: &[Element], design_h: f32, mode: Values, space: f32) -> Result<BandLayout> {
         let part = self.once(charged, |f| f.layout_elems(elements, design_h, mode, Some(space)))?;
-        if !part.items.is_empty() || self.page_has_content {
+        if !part.items.is_empty() || self.page_used() {
             return Ok(part);
         }
         self.split_tall = true;
@@ -5741,6 +5792,8 @@ impl<'a> Filler<'a> {
         self.column = 0;
         self.offset_y = self.report.margins.top;
         self.page_has_content = false;
+        self.under_title = false;
+        self.ended_old = true;
         self.footers_done = false;
         if self.page_number > 1 {
             self.reset_where(|r| matches!(r, ResetType::Page | ResetType::Column))?;
@@ -5780,6 +5833,7 @@ impl<'a> Filler<'a> {
             let y = self.offset_y;
             self.emit(l, y);
             self.offset_y += h;
+            self.ended_old = mode == Values::Old;
             return Ok(brk);
         }
         Ok(false)
@@ -5791,11 +5845,13 @@ impl<'a> Filler<'a> {
     fn print_title(&mut self, band: &Band) -> Result<()> {
         let mut charged = 0;
         let Some(full) = self.once(&mut charged, |f| f.layout(band, Values::Committed))? else { return Ok(()) };
+        self.ended_old = false;
         let limit = self.page_height() - self.report.margins.bottom;
         if self.flow.is_some() || full.height <= limit - self.offset_y + 1e-3 {
             let (y, h) = (self.offset_y, full.height);
             self.emit(full, y);
             self.offset_y += h;
+            self.under_title = self.flow.is_none() && h > 0.0;
             return Ok(());
         }
         let mut elements: Vec<Element> = band.elements.clone();
@@ -5822,6 +5878,7 @@ impl<'a> Filler<'a> {
             self.emit(part, y);
             self.offset_y += h;
             self.page_has_content = true;
+            self.ended_old = false;
             if rest.is_empty() {
                 return Ok(());
             }
@@ -5977,19 +6034,27 @@ impl<'a> Filler<'a> {
 
     /// Moves on to the next column, or to the next page after the last column.
     fn column_break(&mut self, mode: Values) -> Result<()> {
+        self.column_break_to(mode, mode)
+    }
+
+    /// [`Filler::column_break`], the column (and page) that ends taking the values `ended`,
+    /// the new one `next` (JasperReports' `evalPrevPage` and `evalNextPage`).
+    fn column_break_to(&mut self, ended: Values, next: Values) -> Result<()> {
         if self.flow.is_some() {
             return Ok(());
         }
         // Across the columns, a new column means a new page: the columns are one row.
         if self.column + 1 >= self.report.column_count.max(1) || self.report.horizontal {
             self.end_row();
-            return self.page_break(mode);
+            return self.page_break_to(ended, next);
         }
         let pf_h = self.page_footer_band(false).map(|b| b.height).unwrap_or(0.0);
-        self.column_footer(mode, pf_h)?;
+        self.column_footer(ended, pf_h)?;
+        self.resolve_ended_groups(ended)?;
         self.column += 1;
         self.offset_y = self.column_top;
         self.page_has_content = false;
+        self.ended_old = true;
         self.reset_where(|r| matches!(r, ResetType::Column))?;
         if self.split_carry {
             self.carry_estimate(|r| matches!(r, ResetType::Column));
@@ -6028,7 +6093,7 @@ impl<'a> Filler<'a> {
         for band in &r.detail {
             let avail = fixed.then_some(band.height);
             let Some(mut l) = self.layout_within(band, Values::Estimated, avail, min, fixed)? else { continue };
-            if fixed && (self.page_has_content || self.moves_on_from_empty()) && y + band.height > self.body_limit() + 1e-3 {
+            if fixed && (self.page_used() || self.moves_on_from_empty()) && y + band.height > self.body_limit() + 1e-3 {
                 self.in_column = false;
                 let column = self.column;
                 self.row = Some((top, height.max(y - top)));
@@ -6058,6 +6123,7 @@ impl<'a> Filler<'a> {
             y += h;
             started = true;
             self.page_has_content = true;
+            self.ended_old = false;
         }
         self.in_column = false;
         self.row = Some((top, height.max(y - top)));
@@ -6081,14 +6147,21 @@ impl<'a> Filler<'a> {
     }
 
     fn page_break(&mut self, mode: Values) -> Result<()> {
+        self.page_break_to(mode, mode)
+    }
+
+    /// [`Filler::page_break`], the page that ends taking the values `ended`, the new one
+    /// `next` (see [`Filler::column_break_to`]).
+    fn page_break_to(&mut self, ended: Values, next: Values) -> Result<()> {
         if self.flow.is_some() {
             return Ok(());
         }
         self.row = None;
-        self.page_footers(false, mode)?;
+        self.page_footers(false, ended)?;
+        self.resolve_ended_groups(ended)?;
         // Group headers printed again on the new page show the groups being ended when the
         // break came in their footers.
-        self.reprint_mode = if mode == Values::Old { Values::Old } else { Values::Committed };
+        self.reprint_mode = if next == Values::Old { Values::Old } else { Values::Committed };
         let started = self.new_page();
         if let Err(e) = started {
             self.reprint_mode = Values::Committed;
@@ -6121,7 +6194,6 @@ impl<'a> Filler<'a> {
                 }
             }
         }
-        let footer_mode = if mode == Values::Estimated { Values::Committed } else { mode };
         let mut elements: Vec<Element> = band.elements.clone();
         let mut design_h = band.height;
         let mut layout = Some(first);
@@ -6136,6 +6208,7 @@ impl<'a> Filler<'a> {
                 self.emit(full, y);
                 self.offset_y += h;
                 self.page_has_content = true;
+                self.ended_old = mode == Values::Old;
                 if brk {
                     self.in_column = false;
                     self.page_break(mode)?;
@@ -6146,28 +6219,36 @@ impl<'a> Filler<'a> {
                 self.in_column = true;
                 return Ok(());
             }
-            let may_split = (!self.page_has_content && !self.moves_on_from_empty())
-                || match band.split_type {
-                    SplitType::Prevent => false,
-                    SplitType::Stretch => design_h <= space + 1e-3,
-                    SplitType::Immediate => true,
-                };
+            // JasperReports moves the band to the next column or page when its break height does
+            // not fit (a fresh page has more room only when something is above it here, or on
+            // the first page of a subreport filled a page at a time, see
+            // `moves_on_from_empty`), and a band with splitType="Prevent" that would split unless
+            // it is the first band of the column (JRFillBand.isSplitTypePreventInhibited: the
+            // title and the headers are not bands of the column).
+            let need = match band.split_type {
+                SplitType::Immediate => elements.iter().map(|e| e.y + e.height).fold(design_h, f32::min),
+                _ => design_h,
+            };
+            let moves_on = self.moves_on_from_empty();
+            let may_split = !(((self.page_used() || moves_on) && need > space + 1e-3)
+                || ((self.page_has_content || moves_on) && band.split_type == SplitType::Prevent));
             if !may_split {
                 self.in_column = false;
-                self.column_break(footer_mode)?;
+                self.column_break_to(self.break_values(mode), mode)?;
                 self.in_column = true;
                 continue;
             }
             let part = self.cut(&mut charged, &elements, design_h, mode, space)?;
             let rest = part.rest.clone().unwrap_or_default();
             let keep_top = part.rest_reprints;
-            if part.items.is_empty() && !self.page_has_content {
+            if part.items.is_empty() && !self.page_used() {
                 // Nothing fits even on an empty page: print it whole rather than loop forever.
                 let full = self.whole(&mut charged, full, &elements, design_h, mode)?;
                 let (y, h) = (self.offset_y, full.height);
                 self.emit(full, y);
                 self.offset_y += h;
                 self.page_has_content = true;
+                self.ended_old = mode == Values::Old;
                 return Ok(());
             }
             let breaks = part.has_break || part.has_column_break;
@@ -6175,6 +6256,7 @@ impl<'a> Filler<'a> {
             self.emit(part, y);
             self.offset_y = self.body_limit();
             self.page_has_content = true;
+            self.ended_old = mode == Values::Old;
             if rest.is_empty() && !breaks {
                 // The band is finished: what was left of it was only design height (a band
                 // taller than the page whose last element is a split frame), and breaking
@@ -6196,6 +6278,37 @@ impl<'a> Filler<'a> {
             elements = rest;
             let moved = if keep_top { 0.0 } else { move_to_top(&mut elements) };
             design_h = (design_h - moved).max(0.0);
+        }
+    }
+
+    /// Where a page or column ends between the footer of a group that ended and the header of
+    /// the group that starts after it, the texts evaluated with the group that ended, the
+    /// page's and column's footers' among them, take its values (JasperReports'
+    /// `resolveGroupBoundElements` at a page or column break).
+    fn resolve_ended_groups(&mut self, mode: Values) -> Result<()> {
+        let Some(from) = self.rupture else { return Ok(()) };
+        let r = self.report;
+        let ended: Vec<&str> = r.groups[from..]
+            .iter()
+            .zip(&self.footer_printed[from..])
+            .filter(|(_, &printed)| printed)
+            .map(|(g, _)| g.name.as_str())
+            .collect();
+        if ended.is_empty() || !self.pending.iter().any(|p| p.text.time == EvaluationTime::Group || p.text.auto.is_some()) {
+            return Ok(());
+        }
+        self.resolve_pending(|t| t.time == EvaluationTime::Group && t.group.as_deref().is_some_and(|g| ended.contains(&g)), mode)
+    }
+
+    /// The values a page or column that ends before a band printed with `mode` ends with:
+    /// those of the record before after group footers, as JasperReports' `fillColumnBand`,
+    /// `fillDetail` and `fillGroupHeader` choose them.
+    fn break_values(&self, mode: Values) -> Values {
+        match mode {
+            Values::Old => Values::Old,
+            _ if self.ended_old => Values::Old,
+            Values::Estimated => Values::Committed,
+            m => m,
         }
     }
 
@@ -6356,11 +6469,12 @@ impl<'a> Filler<'a> {
 
     fn group_footers(&mut self, from: usize, mode: Values) -> Result<()> {
         let r = self.report;
-        for g in r.groups.iter().skip(from).rev() {
+        for (gi, g) in r.groups.iter().enumerate().skip(from).rev() {
             self.increment_charts(|i| matches!(i, crate::chart::Increment::Group(n) if *n == g.name), mode)?;
             for b in &g.footer {
                 self.print_body_band(b, mode)?;
             }
+            self.footer_printed[gi] = true;
             let name = g.name.clone();
             self.resolve_pending(|t| t.time == EvaluationTime::Group && t.group.as_deref() == Some(name.as_str()), mode)?;
         }
@@ -6373,15 +6487,29 @@ impl<'a> Filler<'a> {
             self.starting_group = Some(gi);
             let header_h: f32 = g.header.iter().map(|b| b.height).sum();
             let remaining = self.body_limit() - self.offset_y;
+            let ended = self.break_values(Values::Committed);
+            // A new page or column for the group only after a band of the body (JasperReports'
+            // isNewPage and isNewColumn); for room, under the title too.
             if self.page_has_content && g.start_new_page {
-                self.page_break(Values::Committed)?;
-            } else if self.page_has_content
-                && (g.start_new_column
-                    || (g.min_height_to_start_new_page > 0.0 && remaining < g.min_height_to_start_new_page)
-                    || remaining < header_h.min(1.0))
+                self.page_break_to(ended, Values::Committed)?;
+            } else if (self.page_has_content && g.start_new_column)
+                || (self.page_used()
+                    && ((g.min_height_to_start_new_page > 0.0 && remaining < g.min_height_to_start_new_page)
+                        || remaining < header_h.min(1.0)))
             {
-                self.column_break(Values::Committed)?;
+                self.column_break_to(ended, Values::Committed)?;
+            } else if let Some(first) = g.header.first() {
+                // The first band of the header that does not fit goes to the next page before
+                // the group starts (JRVerticalFiller.fillGroupHeader): that page ends with the
+                // group that ended.
+                if self.page_used()
+                    && break_height(first) > self.body_limit() - self.offset_y + 1e-3
+                    && self.band_prints(first, Values::Committed)?
+                {
+                    self.column_break_to(ended, Values::Committed)?;
+                }
             }
+            self.footer_printed[gi] = false;
             for b in &g.header {
                 self.print_body_band(b, Values::Committed)?;
             }
@@ -6497,7 +6625,8 @@ impl<'a> Filler<'a> {
         let mut idx = 0usize;
         let mut more = !no_data;
         while more {
-            if let Some(gi) = self.group_rupture()? {
+            self.rupture = self.group_rupture()?;
+            if let Some(gi) = self.rupture {
                 self.end_row();
                 if idx > 0 {
                     self.group_footers(gi, Values::Old)?;
@@ -6508,6 +6637,7 @@ impl<'a> Filler<'a> {
                 // the report: starting them again would run their initial values twice (a
                 // group number kept as `$V{N} == null ? 1 : $V{N} + 1` would begin at 2).
                 if idx > 0 {
+                    self.old_vars = Some(self.committed.clone());
                     self.reset_where(|rt| matches!(rt, ResetType::Group(g) if groups.contains(g)))?;
                 }
                 self.group_headers(gi)?;
@@ -6524,6 +6654,7 @@ impl<'a> Filler<'a> {
                 }
             }
             self.changed_groups.clear();
+            self.old_vars = None;
             if let Some(est) = self.estimated.take() {
                 self.committed = est;
             }
@@ -6593,12 +6724,7 @@ impl<'a> Filler<'a> {
                 let layout = self.once(&mut charged, |f| f.layout(summary, Values::Committed))?;
                 let h = layout.as_ref().map(|l| l.height).unwrap_or(0.0);
                 let here = !r.summary_new_page && self.column == 0;
-                // JasperReports' break height: where a summary with splitType="Immediate" may
-                // start (its first element fits), else its own height.
-                let break_height = match summary.split_type {
-                    SplitType::Immediate => summary.elements.iter().map(|e| e.y + e.height).fold(summary.height, f32::min),
-                    _ => summary.height,
-                };
+                let break_height = break_height(summary);
                 match layout {
                     Some(mut l) if here && self.offset_y + h <= self.body_limit() + 1e-3 => {
                         if self.flow.is_some() {
@@ -6694,24 +6820,6 @@ impl<'a> Filler<'a> {
             self.resolve_pending(|t| matches!(t.time, EvaluationTime::Page | EvaluationTime::Column), mode)?;
         }
         self.resolve_pending(|_| true, mode)
-    }
-
-    /// Whether a band prints: its `printWhenExpression`, if any, is true.
-    fn band_prints(&mut self, band: &Band, mode: Values) -> Result<bool> {
-        let Some(pw) = &band.print_when else { return Ok(true) };
-        let record = self.rows.record(mode);
-        let vars: Vec<VarState> = self.ctx_vars(mode).to_vec();
-        let ctx = Ctx {
-            record,
-            report: self.report,
-            params: &self.params,
-            vars: &vars,
-            var_index: &self.var_index,
-            page_number: self.page_number,
-            column_number: self.column as i32 + 1,
-            master: None,
-        };
-        condition(&eval(pw, &ctx, &self.env)?, &self.env)
     }
 
     /// The summary of a report filled a page at a time, and the column and page footers of the
@@ -7067,7 +7175,7 @@ impl<'a> Filler<'a> {
             let part = self.cut(charged, &elements, design_h, mode, space)?;
             let rest = part.rest.clone().unwrap_or_default();
             let keep_top = part.rest_reprints;
-            if part.items.is_empty() && !self.page_has_content {
+            if part.items.is_empty() && !self.page_used() {
                 // Nothing fits even on an empty page: print it whole rather than loop forever.
                 let full = self.whole(charged, full, &elements, design_h, mode)?;
                 let (y, h) = (self.offset_y, full.height);
@@ -7506,6 +7614,17 @@ fn paged_cut(le: &mut LayoutEnv, mut all: Shared, paged: Paged, room: f32) -> Re
     Ok((all, 1, Some(rest)))
 }
 
+/// JasperReports' break height of a band (`JRFillBand.getBreakHeight`): the room it needs to
+/// start where it is, else it goes to the next column or page. A band with
+/// splitType="Immediate" starts where its first element fits; the others where all of their
+/// designed height does.
+fn break_height(band: &Band) -> f32 {
+    match band.split_type {
+        SplitType::Immediate => band.elements.iter().map(|e| e.y + e.height).fold(band.height, f32::min),
+        _ => band.height,
+    }
+}
+
 /// Whether a band prints the same whatever the record and the values: nothing in it is
 /// evaluated.
 fn fixed_band(band: &Band) -> bool {
@@ -7661,12 +7780,17 @@ fn new_filler<'a>(
         page_number: 0,
         offset_y: 0.0,
         page_has_content: false,
+        under_title: false,
         pending: Vec::new(),
         pending_final: Vec::new(),
         footers_done: false,
         starting_group: None,
         repeated: HashMap::new(),
         changed_groups: Vec::new(),
+        rupture: None,
+        footer_printed: vec![true; report.groups.len()],
+        old_vars: None,
+        ended_old: false,
         returned: Vec::new(),
         charts: {
             let mut charts = Vec::new();
