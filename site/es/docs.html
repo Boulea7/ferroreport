@@ -779,7 +779,10 @@ std::fs::write("invoice.pdf", pdf)?;</pre>
 &lt;dataSourceExpression&gt;&lt;![CDATA[new JRMapCollectionDataSource($F{lines})]]&gt;&lt;/dataSourceExpression&gt;
 &lt;subreportExpression&gt;&lt;![CDATA["lines.jasper"]]&gt;&lt;/subreportExpression&gt;    # se lee de lines.jrxml</pre>
       <p><code>JRBeanCollectionDataSource</code>, <code>((JsonDataSource)$P{REPORT_DATA_SOURCE}).subDataSource("lines")</code> y
-        <code>JREmptyDataSource</code> funcionan igual. Se soportan los parámetros de los subreportes y los valores que devuelven.</p>
+        <code>JREmptyDataSource</code> funcionan igual. Se soportan los parámetros de los subreportes y los valores que devuelven.
+        Un subreporte con varias columnas, o llenado a lo ancho (<code>printOrder="Horizontal"</code>), se llena página a página con el
+        espacio que le da el reporte que lo contiene, como lo llena JasperReports: sus columnas lado a lado en cada página, cada una con
+        su encabezado y su pie de columna, y su pie de página justo debajo.</p>
       <p>Un libro de reportes (<code>sectionType="Part"</code>) pone otros reportes uno tras otro: cada <code>&lt;part&gt;</code> llena el
         reporte que nombra su <code>&lt;p:subreportPart&gt;</code>, buscado igual, en páginas propias (su tamaño, su numeración). Una parte
         evaluada en Report se llena al final en su lugar, y con <code>net.sf.jasperreports.bookmarks.data.source.parameter</code> en
