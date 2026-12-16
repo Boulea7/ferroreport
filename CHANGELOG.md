@@ -13,6 +13,26 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
   both wrote fixed defaults, so these settings only reached the PDF and HTML. The default tab
   stops are 40 points apart in both, as in JasperReports (DOCX had 36, ODT the application's
   default) (#241).
+- HTML text breaks lines where JasperReports does (its `HtmlEditorKitMarkupProcessor`, 6.20.6
+  and 7.1.1): an empty `<p>` is a line break of its own (`<p></p>` is one empty line,
+  `<p>x</p><p></p>` two lines), every `<br/>` but the last thing in the text breaks the line
+  (`x<br/><br/>` is two lines, `<br/><br/>` one), and the line breaks at the end are kept, so
+  stretching HTML texts are as tall as in JasperReports. A text that is a single line break is
+  one line high in styled and HTML markup too, as in plain text. Fixture 96 (#266).
+- The report property `net.sf.jasperreports.default.timezone` (in the template, or in a
+  `jasperreports.properties` among the resources) sets the time zone a report fills in when it is
+  given no `REPORT_TIME_ZONE`, as in JasperReports 6.20.6 and 7.1.1. It wins over `--time-zone`
+  (`Renderer::time_zone`), which stands for the machine's zone; an empty value names none, and a
+  zone Java does not know is GMT, with a warning. A parsed report keeps it as the default of a
+  hidden parameter of that name (`format::zone::DEFAULT_TIME_ZONE`), which `doctor`, `serve`'s
+  `/inspect` and the bindings leave out of the template's parameters (#265).
+- Conditional styles of parent styles apply: an element evaluates the conditional styles of its
+  style and of every parent, and those that apply are consolidated as JasperReports does (from
+  the topmost parent down, each style's own attributes and then its conditional styles, the
+  first one declared winning), so a style's own attribute still wins over a parent's
+  conditional style. Before, only the conditional styles of the element's own style applied,
+  and of two that applied the last one declared won. An element combines up to 6 conditional
+  styles (4 before); fixture 91 (#263).
 - `REPORT_LOCALE` supplied as a parameter controls number and date formatting, taking
   precedence over the renderer or CLI locale, including in nested reports (#264).
 - `migrate` looks in the parent folder for resources when a template is named from the working directory (#206).

@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Conditional styles of parent styles (#263). JasperReports consolidates the conditional
+     styles of an element's style and of all its parents (JRFillElementContainer
+     .buildConsolidatedStyle): it appends, from the topmost parent down, each style's own
+     attributes and then those of its conditional styles that apply, the first one declared
+     last, so a style's own attribute wins over its parent's conditional styles, a style's
+     conditional style wins over the style itself, and among the conditional styles of one
+     style the first that applies wins. -->
+<jasperReport xmlns="http://jasperreports.sourceforge.net/jasperreports" name="parent_conditional_styles" pageWidth="595" pageHeight="400" columnWidth="555" leftMargin="20" rightMargin="20" topMargin="20" bottomMargin="20">
+	<style name="Default" isDefault="true" fontName="DejaVu Sans" fontSize="9"/>
+	<style name="Base" forecolor="#000000">
+		<conditionalStyle>
+			<conditionExpression><![CDATA[$F{n} > 2]]></conditionExpression>
+			<style forecolor="#CC0000" isItalic="true" fontSize="7"/>
+		</conditionalStyle>
+		<conditionalStyle>
+			<conditionExpression><![CDATA[$F{n} == 3]]></conditionExpression>
+			<style isBold="false" isUnderline="true"/>
+		</conditionalStyle>
+		<conditionalStyle>
+			<conditionExpression><![CDATA[$F{n} == 6]]></conditionExpression>
+			<style>
+				<box><pen lineWidth="1.5" lineColor="#0080FF"/></box>
+			</style>
+		</conditionalStyle>
+	</style>
+	<style name="Mid" style="Base" isBold="true">
+		<conditionalStyle>
+			<conditionExpression><![CDATA[$F{n} % 2 == 0]]></conditionExpression>
+			<style mode="Opaque" backcolor="#FFF2A0"/>
+		</conditionalStyle>
+		<conditionalStyle>
+			<conditionExpression><![CDATA[$F{n} >= 4]]></conditionExpression>
+			<style mode="Opaque" backcolor="#A0F0FF" forecolor="#008000"/>
+		</conditionalStyle>
+	</style>
+	<style name="Leaf" style="Mid" fontSize="12">
+		<conditionalStyle>
+			<conditionExpression><![CDATA[$F{n} == 5]]></conditionExpression>
+			<style forecolor="#0000FF" isStrikeThrough="true"/>
+		</conditionalStyle>
+	</style>
+	<field name="n" class="java.lang.Integer"/>
+	<columnHeader>
+		<band height="16">
+			<staticText><reportElement x="0" y="0" width="170" height="14"/><text><![CDATA[style Base]]></text></staticText>
+			<staticText><reportElement x="185" y="0" width="170" height="14"/><text><![CDATA[style Mid (parent Base)]]></text></staticText>
+			<staticText><reportElement x="370" y="0" width="170" height="14"/><text><![CDATA[style Leaf (parent Mid)]]></text></staticText>
+		</band>
+	</columnHeader>
+	<detail>
+		<band height="22">
+			<textField><reportElement style="Base" x="0" y="2" width="170" height="18"/><textElement verticalAlignment="Middle"/><textFieldExpression><![CDATA["row " + $F{n} + " Base"]]></textFieldExpression></textField>
+			<textField><reportElement style="Mid" x="185" y="2" width="170" height="18"/><textElement verticalAlignment="Middle"/><textFieldExpression><![CDATA["row " + $F{n} + " Mid"]]></textFieldExpression></textField>
+			<textField><reportElement style="Leaf" x="370" y="2" width="170" height="18"/><textElement verticalAlignment="Middle"/><textFieldExpression><![CDATA["row " + $F{n} + " Leaf"]]></textFieldExpression></textField>
+		</band>
+	</detail>
+</jasperReport>

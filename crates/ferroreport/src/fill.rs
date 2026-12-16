@@ -989,7 +989,8 @@ fn printed_text(
         TextForm::Styled(st) => {
             let (k, total, rest) = crate::rich::lines_that_fit_in(&st, fonts, te, w, ch);
             let mut out = st.text;
-            if k < total {
+            // A lone line break is one line high (see `layout_elements`): it fits whole.
+            if k < total && out != "\n" {
                 out.truncate(rest);
                 if out.ends_with('\n') {
                     out.pop();
@@ -2018,8 +2019,12 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                         let text = tv.text;
                         if te.stretch && !no_characters(te, el.forecolor, &text) {
                             // A text that is one line break is one empty line in JasperReports'
-                            // TextMeasurer (its first and last paragraph are the same), not two.
-                            let lone_break = te.markup == crate::rich::Markup::None && text.replace("\r\n", "\n") == "\n";
+                            // TextMeasurer (its first and last paragraph are the same), not two:
+                            // its markup's too (HTML's `<p></p>` or `<br/><br/>`).
+                            let lone_break = match te.markup {
+                                crate::rich::Markup::None => text.replace("\r\n", "\n") == "\n",
+                                markup => crate::rich::parse(&text, &run_style(te, el.forecolor), markup).text == "\n",
+                            };
                             let measured = if lone_break { "" } else { text.as_str() };
                             let (_, mut needed) =
                                 text_item(le.fonts, te, el.forecolor, 0.0, 0.0, el.width, el.height, measured, false);
@@ -4670,7 +4675,10 @@ pub(crate) fn resolve_params(
         params.entry(name.to_string()).or_insert(Value::Null);
     }
     params.entry("REPORT_LOCALE".into()).or_insert_with(|| Value::str(env.locale.tag));
-    params.entry("REPORT_TIME_ZONE".into()).or_insert_with(|| Value::str("UTC"));
+    // As JasperReports: the template's default time zone, else the machine's (UTC here).
+    params
+        .entry("REPORT_TIME_ZONE".into())
+        .or_insert_with(|| Value::str(crate::format::zone::report_default(report).unwrap_or("UTC")));
     for p in &report.parameters {
         if let Some(v) = params.remove(&p.name) {
             params.insert(p.name.clone(), p.class.coerce(v));
@@ -6809,7 +6817,10 @@ fn new_filler<'a>(
         texts.insert(crate::expr::eval::RESOURCE_MISSING.into(), serde_json::Value::String(missing));
         params.insert(crate::expr::eval::RESOURCE_BUNDLE.into(), Value::Json(Arc::new(serde_json::Value::Object(texts))));
     }
-    params.entry("REPORT_TIME_ZONE".into()).or_insert_with(|| Value::str("UTC"));
+    // As JasperReports: the template's default time zone, else the machine's (UTC here).
+    params
+        .entry("REPORT_TIME_ZONE".into())
+        .or_insert_with(|| Value::str(crate::format::zone::report_default(report).unwrap_or("UTC")));
     // Dates are written on the report's clock from here on, its parameters' defaults too.
     let zone = crate::format::zone::enter(time_zone(&params)?);
     params.entry("IS_IGNORE_PAGINATION".into()).or_insert(Value::Bool(false));
