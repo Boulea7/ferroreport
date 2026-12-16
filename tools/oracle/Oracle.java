@@ -10,7 +10,7 @@ import java.util.*;
 /**
  * Reference renderer: compiles a JRXML with JasperReports, fills it with rows from a JSON
  * array (field values converted to each field's declared class) and exports a PDF.
- * Usage: Oracle <report.jrxml> <data.json|-> <out.pdf|out.xlsx|out.docx|out.pptx|out.ods|out.odt|out.csv|out.jrpxml> [params.json]
+ * Usage: Oracle <report.jrxml> <data.json|-> <out.pdf|out.xlsx|out.docx|out.pptx|out.ods|out.odt|out.rtf|out.csv|out.jrpxml> [params.json]
  */
 public class Oracle {
     public static void main(String[] args) throws Exception {
@@ -81,6 +81,11 @@ public class Oracle {
             net.sf.jasperreports.engine.export.oasis.JROdtExporter x = new net.sf.jasperreports.engine.export.oasis.JROdtExporter();
             x.setExporterInput(new net.sf.jasperreports.export.SimpleExporterInput(print));
             x.setExporterOutput(new net.sf.jasperreports.export.SimpleOutputStreamExporterOutput(args[2]));
+            x.exportReport();
+        } else if (args[2].endsWith(".rtf")) {
+            net.sf.jasperreports.engine.export.JRRtfExporter x = new net.sf.jasperreports.engine.export.JRRtfExporter();
+            x.setExporterInput(new net.sf.jasperreports.export.SimpleExporterInput(print));
+            x.setExporterOutput(new net.sf.jasperreports.export.SimpleWriterExporterOutput(args[2]));
             x.exportReport();
         } else if (args[2].endsWith(".jrpxml")) {
             // The filled print (elements, frames and their boxes), for debugging exporters.

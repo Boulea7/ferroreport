@@ -881,7 +881,8 @@ std::fs::write("invoice.pdf", pdf)?;</pre>
       <p>Ask for <code>docx</code> (<code>-o report.docx</code>, <code>format="docx"</code>, <code>Format::Docx</code>,
         <code>Format.DOCX</code>) and you get a Word document laid out like JasperReports' DOCX exporter: each page is a table cut at the
         edges of its elements, and each element sits in the cells it covers. Texts keep their fonts, sizes, colors, styled runs,
-        alignment, padding, borders and backgrounds; images, charts and barcodes are pictures; lines and rectangles become cell borders
+        alignment, padding, borders and backgrounds, and their paragraph spacing, indents, tab stops and line spacing as the
+        paragraph's properties (in ODT too); images, charts and barcodes are pictures; lines and rectangles become cell borders
         and backgrounds. A page break separates the pages, so the document has as many pages as the PDF. Like Jasper's, the document is
         made for reading and light editing, not for reflowing: rounded rectangles and ellipses come out as plain boxes.</p>
 
