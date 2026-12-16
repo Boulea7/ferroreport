@@ -348,7 +348,9 @@ pub struct Segment {
     /// The page footer, under the column footer when there is one, for pages the content
     /// continues past: not part of the flow, printed after the last band that fits on each
     /// such page. When there are several, a page takes the last one given before the band it
-    /// is cut before (the values at that point), or else the last one of all.
+    /// is cut before (the values at that point), or else the last one of all. An empty segment
+    /// that is both `header` and `footer` marks where a page of a subreport's summary alone
+    /// starts when the content is cut right there: no headers are printed again on that page.
     pub footer: bool,
 }
 
