@@ -1,0 +1,416 @@
+[
+ {
+  "title": "Subreports with several columns",
+  "items": [
+   {
+    "name": "Item 01",
+    "amount": 8
+   },
+   {
+    "name": "Item 02",
+    "amount": 15
+   },
+   {
+    "name": "Item 03",
+    "amount": 22
+   },
+   {
+    "name": "Item 04",
+    "amount": 6
+   },
+   {
+    "name": "Item 05",
+    "amount": 13
+   },
+   {
+    "name": "Item 06",
+    "amount": 20
+   },
+   {
+    "name": "Item 07",
+    "amount": 4
+   },
+   {
+    "name": "Item 08",
+    "amount": 11
+   },
+   {
+    "name": "Item 09",
+    "amount": 18
+   },
+   {
+    "name": "Item 10",
+    "amount": 2
+   },
+   {
+    "name": "Item 11",
+    "amount": 9
+   },
+   {
+    "name": "Item 12",
+    "amount": 16
+   },
+   {
+    "name": "Item 13",
+    "amount": 23
+   },
+   {
+    "name": "Item 14",
+    "amount": 7
+   },
+   {
+    "name": "Item 15",
+    "amount": 14
+   },
+   {
+    "name": "Item 16",
+    "amount": 21
+   },
+   {
+    "name": "Item 17",
+    "amount": 5
+   },
+   {
+    "name": "Item 18",
+    "amount": 12
+   },
+   {
+    "name": "Item 19",
+    "amount": 19
+   },
+   {
+    "name": "Item 20",
+    "amount": 3
+   },
+   {
+    "name": "Item 21",
+    "amount": 10
+   },
+   {
+    "name": "Item 22",
+    "amount": 17
+   },
+   {
+    "name": "Item 23",
+    "amount": 1
+   },
+   {
+    "name": "Item 24",
+    "amount": 8
+   },
+   {
+    "name": "Item 25",
+    "amount": 15
+   },
+   {
+    "name": "Item 26",
+    "amount": 22
+   },
+   {
+    "name": "Item 27",
+    "amount": 6
+   },
+   {
+    "name": "Item 28",
+    "amount": 13
+   },
+   {
+    "name": "Item 29",
+    "amount": 20
+   },
+   {
+    "name": "Item 30",
+    "amount": 4
+   },
+   {
+    "name": "Item 31",
+    "amount": 11
+   },
+   {
+    "name": "Item 32",
+    "amount": 18
+   },
+   {
+    "name": "Item 33",
+    "amount": 2
+   },
+   {
+    "name": "Item 34",
+    "amount": 9
+   },
+   {
+    "name": "Item 35",
+    "amount": 16
+   },
+   {
+    "name": "Item 36",
+    "amount": 23
+   },
+   {
+    "name": "Item 37",
+    "amount": 7
+   },
+   {
+    "name": "Item 38",
+    "amount": 14
+   },
+   {
+    "name": "Item 39",
+    "amount": 21
+   },
+   {
+    "name": "Item 40",
+    "amount": 5
+   }
+  ],
+  "few": [
+   {
+    "name": "Row 1",
+    "amount": 3
+   },
+   {
+    "name": "Row 2",
+    "amount": 6
+   },
+   {
+    "name": "Row 3",
+    "amount": 9
+   },
+   {
+    "name": "Row 4",
+    "amount": 12
+   },
+   {
+    "name": "Row 5",
+    "amount": 15
+   }
+  ],
+  "groups": [
+   {
+    "name": "G01 a longer item name that wraps",
+    "amount": 6,
+    "grp": "A"
+   },
+   {
+    "name": "G02",
+    "amount": 11,
+    "grp": "A"
+   },
+   {
+    "name": "G03",
+    "amount": 16,
+    "grp": "A"
+   },
+   {
+    "name": "G04 mid name here",
+    "amount": 4,
+    "grp": "A"
+   },
+   {
+    "name": "G05",
+    "amount": 9,
+    "grp": "A"
+   },
+   {
+    "name": "G06 a longer item name that wraps",
+    "amount": 14,
+    "grp": "A"
+   },
+   {
+    "name": "G07",
+    "amount": 2,
+    "grp": "A"
+   },
+   {
+    "name": "G08",
+    "amount": 7,
+    "grp": "A"
+   },
+   {
+    "name": "G09 mid name here",
+    "amount": 12,
+    "grp": "B"
+   },
+   {
+    "name": "G10",
+    "amount": 17,
+    "grp": "B"
+   },
+   {
+    "name": "G11 a longer item name that wraps",
+    "amount": 5,
+    "grp": "B"
+   },
+   {
+    "name": "G12",
+    "amount": 10,
+    "grp": "B"
+   },
+   {
+    "name": "G13",
+    "amount": 15,
+    "grp": "B"
+   },
+   {
+    "name": "G14 mid name here",
+    "amount": 3,
+    "grp": "B"
+   },
+   {
+    "name": "G15",
+    "amount": 8,
+    "grp": "B"
+   },
+   {
+    "name": "G16 a longer item name that wraps",
+    "amount": 13,
+    "grp": "B"
+   },
+   {
+    "name": "G17",
+    "amount": 1,
+    "grp": "B"
+   },
+   {
+    "name": "G18",
+    "amount": 6,
+    "grp": "C"
+   },
+   {
+    "name": "G19 mid name here",
+    "amount": 11,
+    "grp": "C"
+   },
+   {
+    "name": "G20",
+    "amount": 16,
+    "grp": "C"
+   },
+   {
+    "name": "G21 a longer item name that wraps",
+    "amount": 4,
+    "grp": "C"
+   },
+   {
+    "name": "G22",
+    "amount": 9,
+    "grp": "C"
+   },
+   {
+    "name": "G23",
+    "amount": 14,
+    "grp": "C"
+   },
+   {
+    "name": "G24 mid name here",
+    "amount": 2,
+    "grp": "C"
+   },
+   {
+    "name": "G25",
+    "amount": 7,
+    "grp": "C"
+   },
+   {
+    "name": "G26 a longer item name that wraps",
+    "amount": 12,
+    "grp": "C"
+   },
+   {
+    "name": "G27",
+    "amount": 17,
+    "grp": "D"
+   },
+   {
+    "name": "G28",
+    "amount": 5,
+    "grp": "D"
+   },
+   {
+    "name": "G29 mid name here",
+    "amount": 10,
+    "grp": "D"
+   },
+   {
+    "name": "G30",
+    "amount": 15,
+    "grp": "D"
+   },
+   {
+    "name": "G31 a longer item name that wraps",
+    "amount": 3,
+    "grp": "D"
+   },
+   {
+    "name": "G32",
+    "amount": 8,
+    "grp": "D"
+   },
+   {
+    "name": "G33",
+    "amount": 13,
+    "grp": "D"
+   },
+   {
+    "name": "G34 mid name here",
+    "amount": 1,
+    "grp": "D"
+   },
+   {
+    "name": "G35",
+    "amount": 6,
+    "grp": "D"
+   },
+   {
+    "name": "G36 a longer item name that wraps",
+    "amount": 11,
+    "grp": "E"
+   },
+   {
+    "name": "G37",
+    "amount": 16,
+    "grp": "E"
+   },
+   {
+    "name": "G38",
+    "amount": 4,
+    "grp": "E"
+   },
+   {
+    "name": "G39 mid name here",
+    "amount": 9,
+    "grp": "E"
+   },
+   {
+    "name": "G40",
+    "amount": 14,
+    "grp": "E"
+   },
+   {
+    "name": "G41 a longer item name that wraps",
+    "amount": 2,
+    "grp": "E"
+   },
+   {
+    "name": "G42",
+    "amount": 7,
+    "grp": "E"
+   },
+   {
+    "name": "G43",
+    "amount": 12,
+    "grp": "E"
+   },
+   {
+    "name": "G44 mid name here",
+    "amount": 17,
+    "grp": "E"
+   },
+   {
+    "name": "G45",
+    "amount": 5,
+    "grp": "E"
+   }
+  ]
+ }
+]

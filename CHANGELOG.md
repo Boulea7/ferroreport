@@ -15,6 +15,21 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 - Lists sliced with `subList(from, to)` can supply rows to bean and map collection data sources.
   Invalid slice bounds report the same exception kinds as Java's ArrayList (#261).
 
+- Subreports with several columns (`columnCount` 2 or more) put their rows in columns side by
+  side, as JasperReports does: a column fills down to where the page ends, then the next one
+  starts at the top, each with its column header, its column footer and its Column totals
+  starting again; the column footers print level with each other right under the content, and
+  the subreport's page footer under them. The subreport is filled a page at a time with the room
+  the report it is in has for it on each page. Before, all the rows went in one column (#259).
+- Subreports with `printOrder="Horizontal"` are filled as JasperReports fills a report across:
+  their detail bands keep their designed height (a stretching text is cut at the band's bottom,
+  rows stay level) and each column gets its column footer. Before, they were filled like
+  horizontal lists, so cells grew and rows with several detail bands came out staggered (#226).
+- Reports filled across (`printOrder="Horizontal"`) with several detail bands: a band that does
+  not fit the rest of the page goes on at the top of the next page, in the same column, the
+  record's earlier bands staying where they are and the record counted in the page it started
+  on, as JasperReports does. Before, the whole record moved to the next page.
+
 ## 1.7.0
 
 Dates in the report's time zone (`REPORT_TIME_ZONE`, `--time-zone`), with daylight saving and the

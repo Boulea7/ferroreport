@@ -778,7 +778,10 @@ std::fs::write("invoice.pdf", pdf)?;</pre>
 &lt;dataSourceExpression&gt;&lt;![CDATA[new JRMapCollectionDataSource($F{lines})]]&gt;&lt;/dataSourceExpression&gt;
 &lt;subreportExpression&gt;&lt;![CDATA["lines.jasper"]]&gt;&lt;/subreportExpression&gt;    # read from lines.jrxml</pre>
       <p><code>JRBeanCollectionDataSource</code>, <code>((JsonDataSource)$P{REPORT_DATA_SOURCE}).subDataSource("lines")</code> and
-        <code>JREmptyDataSource</code> work the same way. Subreport parameters and return values are supported.</p>
+        <code>JREmptyDataSource</code> work the same way. Subreport parameters and return values are supported.
+        A subreport with several columns, or filled across (<code>printOrder="Horizontal"</code>), is filled a page at a time with the
+        room the report it is in has for it, as JasperReports fills it: its columns side by side on each page, each with its column
+        header and footer, and its page footer right under them.</p>
       <p>A report book (<code>sectionType="Part"</code>) puts other reports one after the other: each <code>&lt;part&gt;</code> fills the report
         its <code>&lt;p:subreportPart&gt;</code> names, found the same way, on pages of its own (its page size, its page numbers). A part
         evaluated at Report time is filled at the end in its place, and with

@@ -3328,6 +3328,20 @@ fn run_subreport(le: &mut LayoutEnv, sr: &SubreportElement) -> Result<(Arc<Vec<S
     let env = EvalEnv { locale: le.env.locale, groovy: report.language == Language::Groovy, now: le.env.now };
 
     count_run(le, &location)?;
+    if fills_by_page(&report) {
+        // Filled a page at a time where it is cut: first as if all of it went on one page.
+        le.images.depth += 1;
+        let filled =
+            fill_paged(&report, &records, params.clone(), le.fonts, le.images, &env, Rooms { given: &[], then: f32::INFINITY });
+        le.images.depth -= 1;
+        let (segments, vars) = filled?;
+        let returns =
+            sr.returns.iter().map(|r| (r.to.clone(), r.calculation, vars.get(&r.from).cloned().unwrap_or(Value::Null))).collect();
+        let source = Refill { report, records, params, locale: le.env.locale.clone(), now: le.env.now };
+        let content = Arc::new(segments);
+        keep_paged(le.images, &content, Paged { source: Arc::new(source), rooms: Vec::new(), then: None });
+        return Ok((content, returns));
+    }
     let kept = refills(&report).then(|| params.clone());
     le.images.depth += 1;
     let filled = fill_flow(&report, &records, params, le.fonts, le.images, &env);
@@ -4465,6 +4479,15 @@ fn refilled_from(images: &mut ImageStore, full: Vec<Segment>, base: usize) -> Op
 /// hold whole, without the page breaks foreseen in it, which a page with more room than
 /// foreseen does not make (it prints it whole, and is not cut).
 fn last_rest(le: &mut LayoutEnv, content: &Shared) -> Result<Shared> {
+    if let Some(paged) = find_paged(le.images, content) {
+        // Content filled a page at a time, for pages with less room than this one may have: when
+        // it could go on one page, filled again as if it all did, then cut where it does not.
+        let rest = rest_of(le.images, content);
+        if paged.then.is_none() || rest.iter().nth(1).is_none() || rest.height() > le.report.page_height {
+            return Ok(content.clone());
+        }
+        return refill_paged(le, &paged.source, &paged.rooms, None);
+    }
     let Some(r) = find_refill(le.images, content) else { return Ok(content.clone()) };
     if r.foreseen.is_empty() || rest_of(le.images, content).height() > le.report.page_height {
         return Ok(content.clone());
@@ -4509,6 +4532,9 @@ fn cut_index(all: &ContentRest, room: f32) -> usize {
 /// break before the cut (this page has more room than foreseen) means this page's part is
 /// wrong: it is filled again for this page's room, then without foreseeing.
 fn settle_cut(le: &mut LayoutEnv, mut all: Shared, room: f32) -> Result<(Shared, usize, Option<Shared>)> {
+    if let Some(paged) = find_paged(le.images, &all) {
+        return paged_cut(le, all, paged, room);
+    }
     let Some(mut refill_of) = find_refill(le.images, &all) else {
         let k = cut_index(&rest_of(le.images, &all), room);
         return Ok((all, k, None));
@@ -4808,6 +4834,23 @@ struct Filler<'a> {
     flow_started: bool,
     /// Subreport mode: where the report this content is in breaks the page (`flow_break`).
     paging: FlowPaging,
+    /// A subreport filled a page at a time (see [`fill_paged`]): its pages as tall as the room
+    /// the report it is in gives it, its footers right below its content.
+    sub: Option<SubPages>,
+}
+
+/// What a subreport filled a page at a time (see [`fill_paged`]) knows of its pages.
+struct SubPages {
+    /// The height of each page, in order (the room the report it is in has for it there); the
+    /// pages after them are `then` tall.
+    rooms: Vec<f32>,
+    then: f32,
+    /// On the current page: the lowest point the columns reached, and the bottom of the column
+    /// footers printed so far.
+    columns_bottom: f32,
+    footers_bottom: f32,
+    /// How far down each page is printed.
+    extents: Vec<f32>,
 }
 
 /// Subreport mode: where the report the content is in breaks the page (see [`FlowBreaks`]
@@ -5320,6 +5363,9 @@ impl<'a> Filler<'a> {
         let local = self.pages.len() - 1;
         let page = self.page_base + local;
         let first_item = self.pages[local].items.len();
+        if let Some(s) = &mut self.sub {
+            s.extents[local] = s.extents[local].max(y + layout.height);
+        }
         if let Some(marks) = &mut self.flow {
             marks.push(FlowMark {
                 y,
@@ -5544,7 +5590,32 @@ impl<'a> Filler<'a> {
         let r = self.report;
         let pf = r.page_footer.as_ref().map(|b| b.height).unwrap_or(0.0);
         let cf = r.column_footer.as_ref().map(|b| b.height).unwrap_or(0.0);
-        r.page_height - r.margins.bottom - pf - cf
+        let limit = self.page_height() - r.margins.bottom - pf - cf;
+        match &self.sub {
+            // In a subreport, the columns after the first end where it ended, level with its
+            // column footer.
+            Some(s) if self.column > 0 && !r.horizontal => limit.min(s.columns_bottom),
+            _ => limit,
+        }
+    }
+
+    /// Whether a band that does not fit an empty column goes on in the next one rather than
+    /// being split there: on the first page of a subreport filled a page at a time, which is
+    /// as tall as the room left where it starts, as JasperReports breaks the column whenever
+    /// the band does not fit (`JRVerticalFiller.fillDetail`). The pages after it are as tall as
+    /// the room the report it is in has on a page of its own: what does not fit them is split
+    /// or printed whole, as in a report.
+    fn moves_on_from_empty(&self) -> bool {
+        self.sub.is_some() && self.pages.len() == 1 && self.page_height().is_finite()
+    }
+
+    /// The height of the current page: the report's, or in a subreport filled a page at a time,
+    /// the room the report it is in has for it.
+    fn page_height(&self) -> f32 {
+        match &self.sub {
+            Some(s) => s.rooms.get(self.pages.len().saturating_sub(1)).copied().unwrap_or(s.then),
+            None => self.report.page_height,
+        }
     }
 
     fn new_page(&mut self) -> Result<()> {
@@ -5561,6 +5632,11 @@ impl<'a> Filler<'a> {
         self.limits.check_pages(self.page_base + self.pages.len() + 1)?;
         check_time(self.images)?;
         self.pages.push(PrintPage::default());
+        if let Some(s) = &mut self.sub {
+            s.columns_bottom = 0.0;
+            s.footers_bottom = 0.0;
+            s.extents.push(0.0);
+        }
         self.page_number += 1;
         self.column = 0;
         self.offset_y = self.report.margins.top;
@@ -5582,6 +5658,10 @@ impl<'a> Filler<'a> {
             if let Some(l) = self.layout(bg, Values::Committed)? {
                 let y = self.report.margins.top;
                 self.emit(l, y);
+                // The background does not make a subreport's page taller.
+                if let Some(e) = self.sub.as_mut().and_then(|s| s.extents.last_mut()) {
+                    *e = 0.0;
+                }
             }
         }
         Ok(())
@@ -5611,7 +5691,7 @@ impl<'a> Filler<'a> {
     fn print_title(&mut self, band: &Band) -> Result<()> {
         let mut charged = 0;
         let Some(full) = self.once(&mut charged, |f| f.layout(band, Values::Committed))? else { return Ok(()) };
-        let limit = self.report.page_height - self.report.margins.bottom;
+        let limit = self.page_height() - self.report.margins.bottom;
         if self.flow.is_some() || full.height <= limit - self.offset_y + 1e-3 {
             let (y, h) = (self.offset_y, full.height);
             self.emit(full, y);
@@ -5654,11 +5734,37 @@ impl<'a> Filler<'a> {
     }
 
     fn page_headers(&mut self) -> Result<()> {
+        let r = self.report;
+        if self.moves_on_from_empty()
+            && r.page_header.as_ref().is_some_and(|ph| self.offset_y + ph.height > self.body_limit() + 1e-3)
+        {
+            // The first page of a subreport with no room for its page header: JasperReports
+            // prints nothing on it and goes on on the next one.
+            self.footers_done = true;
+            self.new_page()?;
+            return self.page_headers();
+        }
         self.flow_header = true;
         if let Some(b) = &self.report.page_header {
             self.print_band_at_offset(b, Values::Committed)?;
         }
         self.column_top = self.offset_y;
+        let no_room = self.report.column_header.as_ref().is_some_and(|ch| self.offset_y + ch.height > self.body_limit() + 1e-3);
+        if no_room && self.moves_on_from_empty() {
+            // The first page of a subreport with no room for its column header: JasperReports
+            // ends it there, with its page footer right below the page header.
+            self.flow_header = false;
+            if let Some(pf) = self.page_footer_band(false) {
+                if let Some(l) = self.layout_footer(pf, Values::Committed)? {
+                    let y = self.offset_y;
+                    self.emit(l, y);
+                }
+            }
+            self.resolve_pending(|t| matches!(t.time, EvaluationTime::Page | EvaluationTime::Column), Values::Committed)?;
+            self.footers_done = true;
+            self.new_page()?;
+            return self.page_headers();
+        }
         if self.report.horizontal {
             // Every column has its header at once: the rows run across them.
             let mut bottom = self.column_top;
@@ -5719,7 +5825,11 @@ impl<'a> Filler<'a> {
         }
         if let Some(pf) = footer {
             if let Some(l) = self.layout_footer(pf, mode)? {
-                let y = r.page_height - r.margins.bottom - pf_h;
+                let y = match &self.sub {
+                    // In a subreport, right below the column footers, else the columns.
+                    Some(s) => s.footers_bottom.max(s.columns_bottom),
+                    None => r.page_height - r.margins.bottom - pf_h,
+                };
                 self.emit(l, y);
             }
         }
@@ -5741,13 +5851,25 @@ impl<'a> Filler<'a> {
     /// its content with isFloatColumnFooter.
     fn column_footer(&mut self, mode: Values, page_footer_h: f32) -> Result<()> {
         let r = self.report;
+        if let Some(s) = &mut self.sub {
+            s.columns_bottom = s.columns_bottom.max(self.offset_y);
+        }
         if let Some(cf) = &r.column_footer {
-            let y =
-                if r.float_column_footer { self.offset_y } else { r.page_height - r.margins.bottom - page_footer_h - cf.height };
+            let y = match &self.sub {
+                // In a subreport, below the lowest point the columns reached on the page: a
+                // column footer is level with those of the columns before it.
+                Some(s) if !r.float_column_footer => s.columns_bottom,
+                _ if r.float_column_footer => self.offset_y,
+                _ => r.page_height - r.margins.bottom - page_footer_h - cf.height,
+            };
             if let Some(l) = self.layout_footer(cf, mode)? {
+                let h = l.height;
                 self.in_column = true;
                 self.emit(l, y);
                 self.in_column = false;
+                if let Some(s) = &mut self.sub {
+                    s.footers_bottom = s.footers_bottom.max(y + h);
+                }
             }
         }
         Ok(())
@@ -5783,18 +5905,17 @@ impl<'a> Filler<'a> {
     /// With `printOrder="Horizontal"`: the detail bands of the current record, in the next
     /// column of the current row, or at the start of a new row. JasperReports does not let
     /// them grow there (`JRHorizontalFiller.fillDetail` fills them with `fillFixedBand`): they
-    /// are laid out as page footers are, see [`Filler::layout_footer`].
+    /// are laid out as page footers are, see [`Filler::layout_footer`]. It also checks each
+    /// band for room on its own: one that does not fit goes on at the top of the next page, in
+    /// the same column, the record's earlier bands staying where they are (and the record
+    /// counted on the page it started on).
     fn print_detail_across(&mut self) -> Result<()> {
         let r = self.report;
-        let cell_h: f32 = r.detail.iter().map(|b| b.height).sum();
         if self.row.is_none() {
-            if self.page_has_content && self.offset_y + cell_h > self.body_limit() + 1e-3 {
-                self.page_break(Values::Committed)?;
-            }
             self.row = Some((self.offset_y, 0.0));
             self.column = 0;
         }
-        let (top, height) = self.row.unwrap_or((self.offset_y, 0.0));
+        let (mut top, mut height) = self.row.unwrap_or((self.offset_y, 0.0));
         let mut y = top;
         // In a report, JasperReports does not let a band in a row grow; in a list it does,
         // and every cell of a row is as tall as the tallest (see `fill_flow`).
@@ -5802,17 +5923,41 @@ impl<'a> Filler<'a> {
             Some(_) => (false, self.row_heights.get(self.row_index).copied().filter(|_| r.detail.len() == 1).unwrap_or(0.0)),
             None => (true, 0.0),
         };
+        let mut started = false;
         self.in_column = true;
         for band in &r.detail {
             let avail = fixed.then_some(band.height);
-            if let Some(l) = self.layout_within(band, Values::Estimated, avail, min, fixed)? {
-                // The next band goes below the designed height of this one, even when blank
-                // lines were removed from it (fillFixedBand, which does not let it shrink).
-                let h = if fixed { band.height } else { l.height };
-                self.emit(l, y);
-                y += h;
-                self.page_has_content = true;
+            let Some(mut l) = self.layout_within(band, Values::Estimated, avail, min, fixed)? else { continue };
+            if fixed && (self.page_has_content || self.moves_on_from_empty()) && y + band.height > self.body_limit() + 1e-3 {
+                self.in_column = false;
+                let column = self.column;
+                self.row = Some((top, height.max(y - top)));
+                self.end_row();
+                if started {
+                    self.split_carry = true;
+                    let broken = self.page_break(Values::Estimated);
+                    self.split_carry = false;
+                    broken?;
+                } else {
+                    self.page_break(Values::Committed)?;
+                }
+                self.in_column = true;
+                self.column = column;
+                (top, height) = (self.offset_y, 0.0);
+                self.row = Some((top, height));
+                y = top;
+                match self.layout_within(band, Values::Estimated, avail, min, fixed)? {
+                    Some(again) => l = again,
+                    None => continue,
+                }
             }
+            // The next band goes below the designed height of this one, even when blank
+            // lines were removed from it (fillFixedBand, which does not let it shrink).
+            let h = if fixed { band.height } else { l.height };
+            self.emit(l, y);
+            y += h;
+            started = true;
+            self.page_has_content = true;
         }
         self.in_column = false;
         self.row = Some((top, height.max(y - top)));
@@ -5901,7 +6046,7 @@ impl<'a> Filler<'a> {
                 self.in_column = true;
                 return Ok(());
             }
-            let may_split = !self.page_has_content
+            let may_split = (!self.page_has_content && !self.moves_on_from_empty())
                 || match band.split_type {
                     SplitType::Prevent => false,
                     SplitType::Stretch => design_h <= space + 1e-3,
@@ -6411,7 +6556,7 @@ impl<'a> Filler<'a> {
             } else {
                 let pf =
                     if r.summary_with_page_header_and_footer { r.page_footer.as_ref().map_or(0.0, |b| b.height) } else { 0.0 };
-                r.page_height - r.margins.bottom - pf
+                self.page_height() - r.margins.bottom - pf
             };
             let space = limit - self.offset_y;
             let full = self.once(charged, |f| f.layout_if_fits(&elements, design_h, mode, space))?;
@@ -6709,6 +6854,144 @@ fn fill_flow_inner(
     Ok((segments, vars, foreseen, delayed))
 }
 
+/// Whether a subreport is filled a page at a time, as the report it is in gives it room, rather
+/// than as one flow of bands: one with several columns, which go side by side on each page
+/// (JRVerticalFiller), or filled across (`printOrder="Horizontal"`, JRHorizontalFiller, whose
+/// detail bands do not grow). A list across is a flow of rows (see [`fill_flow`]).
+fn fills_by_page(report: &Report) -> bool {
+    report.horizontal || report.column_count > 1
+}
+
+/// The height of each page of a subreport filled a page at a time: `given` for its first pages,
+/// in order, `then` for the pages after them (unbounded: all that is left goes on one page).
+#[derive(Clone, Copy)]
+struct Rooms<'r> {
+    given: &'r [f32],
+    then: f32,
+}
+
+/// Fills a subreport a page at a time, as JasperReports does at its master's page breaks, each
+/// page as tall as `rooms` gives. Each page is a segment, as tall as its room when another page
+/// follows it, else as far down as it is printed; its column and page footers come right below
+/// its content. Also the final variables. Nothing printed: no segments.
+fn fill_paged(
+    report: &Report,
+    records: &[Record],
+    params: HashMap<String, Value>,
+    fonts: &mut FontSet,
+    images: &mut ImageStore,
+    env: &EvalEnv,
+    rooms: Rooms,
+) -> Result<(Vec<Segment>, HashMap<String, Value>)> {
+    let outer = fonts.set_hyphenation(None);
+    let filled = fill_paged_inner(report, records, params, fonts, images, env, rooms);
+    fonts.restore_hyphenation(outer);
+    fonts.set_language(env.locale.tag);
+    filled
+}
+
+fn fill_paged_inner(
+    report: &Report,
+    records: &[Record],
+    params: HashMap<String, Value>,
+    fonts: &mut FontSet,
+    images: &mut ImageStore,
+    env: &EvalEnv,
+    rooms: Rooms,
+) -> Result<(Vec<Segment>, HashMap<String, Value>)> {
+    let mut filler = new_filler(report, Rows::from_slice(records, report), params, fonts, images, env)?;
+    filler.sub = Some(SubPages {
+        rooms: rooms.given.to_vec(),
+        then: rooms.then,
+        columns_bottom: 0.0,
+        footers_bottom: 0.0,
+        extents: Vec::new(),
+    });
+    filler.run()?;
+    let vars = filler.var_index.iter().map(|(name, &i)| (name.clone(), filler.committed[i].value.clone())).collect();
+    let pages = std::mem::take(&mut filler.pages);
+    let Some(sub) = filler.sub.take().filter(|_| pages.iter().any(|p| !p.items.is_empty())) else {
+        return Ok((Vec::new(), vars));
+    };
+    let n = pages.len();
+    let segments = pages
+        .into_iter()
+        .enumerate()
+        .map(|(i, page)| {
+            let room = sub.rooms.get(i).copied().unwrap_or(sub.then);
+            let printed = sub.extents.get(i).copied().unwrap_or(0.0) + report.margins.bottom;
+            let height = if i + 1 < n && room.is_finite() { room } else { printed };
+            Segment { height, items: page.items, header: false, footer: false }
+        })
+        .collect();
+    Ok((segments, vars))
+}
+
+/// Content filled a page at a time (see [`fill_paged`]): the pages from index `rooms.len()` on
+/// of the fill whose first pages were `rooms` tall and the next ones `then` (unbounded when
+/// `None`).
+#[derive(Debug, Clone)]
+pub(crate) struct Paged {
+    source: Arc<Refill>,
+    rooms: Vec<f32>,
+    then: Option<f32>,
+}
+
+/// Remembers how `content`, filled a page at a time, is filled again, for as long as it is in use.
+fn keep_paged(images: &mut ImageStore, content: &Shared, paged: Paged) {
+    images.paged.retain(|(kept, _)| kept.strong_count() > 0);
+    images.paged.push((Arc::downgrade(content), paged));
+}
+
+/// How `content` is filled again, when it is filled a page at a time.
+fn find_paged(images: &mut ImageStore, content: &Shared) -> Option<Paged> {
+    if images.paged.is_empty() {
+        return None;
+    }
+    images.paged.retain(|(kept, _)| kept.strong_count() > 0);
+    images.paged.iter().find(|(kept, _)| std::ptr::eq(kept.as_ptr(), Arc::as_ptr(content))).map(|(_, p)| p.clone())
+}
+
+/// Fills content filled a page at a time again, its first pages `rooms` tall, the next ones
+/// `then`: its pages after `rooms`, kept with how they were filled.
+fn refill_paged(le: &mut LayoutEnv, source: &Arc<Refill>, rooms: &[f32], then: Option<f32>) -> Result<Shared> {
+    let env = EvalEnv { locale: &source.locale, groovy: source.report.language == Language::Groovy, now: source.now };
+    count_run(le, &source.report.name)?;
+    let read = le.images.rows_read;
+    le.images.depth += 1;
+    let given = Rooms { given: rooms, then: then.unwrap_or(f32::INFINITY) };
+    let filled = fill_paged(&source.report, &source.records, source.params.clone(), le.fonts, le.images, &env, given);
+    le.images.depth -= 1;
+    le.images.rows_read = read;
+    let (mut pages, _) = filled?;
+    let pages = Arc::new(pages.split_off(rooms.len().min(pages.len())));
+    keep_paged(le.images, &pages, Paged { source: source.clone(), rooms: rooms.to_vec(), then });
+    Ok(pages)
+}
+
+/// Cuts content filled a page at a time to fit `room` (as [`settle_cut`]): its next page, filled
+/// again for this room unless it already was, and the pages after it, filled for pages with as
+/// much room as this one. A page with no room for a band prints its headers and footers, as in
+/// JasperReports.
+fn paged_cut(le: &mut LayoutEnv, mut all: Shared, paged: Paged, room: f32) -> Result<(Shared, usize, Option<Shared>)> {
+    let mut content = rest_of(le.images, &all);
+    let whole = content.iter().count() == 1 && content.height() <= room + 1e-3;
+    if !whole && !paged.then.is_some_and(|then| (then - room).abs() < 1e-3) {
+        all = refill_paged(le, &paged.source, &paged.rooms, Some(room))?;
+        content = ContentRest::whole(all.clone());
+    }
+    let pages = content.iter().count();
+    if pages <= 1 {
+        return Ok((all, pages, None));
+    }
+    let mut rooms = paged.rooms;
+    rooms.push(room);
+    let rest = ContentRest { all: content.all.clone(), heads: Vec::new(), from: content.from + 1, index: content.index.clone() };
+    let rest = keep_rest(le.images, rest);
+    keep_paged(le.images, &rest, Paged { source: paged.source, rooms, then: Some(room) });
+    Ok((all, 1, Some(rest)))
+}
+
 /// Whether a band prints the same whatever the record and the values: nothing in it is
 /// evaluated.
 fn fixed_band(band: &Band) -> bool {
@@ -6908,6 +7191,7 @@ fn new_filler<'a>(
         flow_footers: false,
         flow_started: false,
         paging: FlowPaging::default(),
+        sub: None,
     })
 }
 
