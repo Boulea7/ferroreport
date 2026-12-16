@@ -1,0 +1,390 @@
+[
+ {
+  "title": "A summary that fits the page, but not with the column and page footers",
+  "subreport": "totals.jasper",
+  "items": [
+   {
+    "name": "Item 01",
+    "amount": 10
+   },
+   {
+    "name": "Item 02",
+    "amount": 17
+   },
+   {
+    "name": "Item 03",
+    "amount": 24
+   },
+   {
+    "name": "Item 04",
+    "amount": 8
+   },
+   {
+    "name": "Item 05",
+    "amount": 15
+   },
+   {
+    "name": "Item 06",
+    "amount": 22
+   },
+   {
+    "name": "Item 07",
+    "amount": 6
+   },
+   {
+    "name": "Item 08",
+    "amount": 13
+   },
+   {
+    "name": "Item 09",
+    "amount": 20
+   },
+   {
+    "name": "Item 10",
+    "amount": 4
+   },
+   {
+    "name": "Item 11",
+    "amount": 11
+   },
+   {
+    "name": "Item 12",
+    "amount": 18
+   },
+   {
+    "name": "Item 13",
+    "amount": 25
+   },
+   {
+    "name": "Item 14",
+    "amount": 9
+   },
+   {
+    "name": "Item 15",
+    "amount": 16
+   },
+   {
+    "name": "Item 16",
+    "amount": 23
+   },
+   {
+    "name": "Item 17",
+    "amount": 7
+   },
+   {
+    "name": "Item 18",
+    "amount": 14
+   }
+  ]
+ },
+ {
+  "title": "The same with isSummaryWithPageHeaderAndFooter",
+  "subreport": "bands.jasper",
+  "items": [
+   {
+    "name": "Item 01",
+    "amount": 10
+   },
+   {
+    "name": "Item 02",
+    "amount": 17
+   },
+   {
+    "name": "Item 03",
+    "amount": 24
+   },
+   {
+    "name": "Item 04",
+    "amount": 8
+   },
+   {
+    "name": "Item 05",
+    "amount": 15
+   },
+   {
+    "name": "Item 06",
+    "amount": 22
+   },
+   {
+    "name": "Item 07",
+    "amount": 6
+   },
+   {
+    "name": "Item 08",
+    "amount": 13
+   },
+   {
+    "name": "Item 09",
+    "amount": 20
+   },
+   {
+    "name": "Item 10",
+    "amount": 4
+   },
+   {
+    "name": "Item 11",
+    "amount": 11
+   },
+   {
+    "name": "Item 12",
+    "amount": 18
+   },
+   {
+    "name": "Item 13",
+    "amount": 25
+   },
+   {
+    "name": "Item 14",
+    "amount": 9
+   },
+   {
+    "name": "Item 15",
+    "amount": 16
+   },
+   {
+    "name": "Item 16",
+    "amount": 23
+   },
+   {
+    "name": "Item 17",
+    "amount": 7
+   },
+   {
+    "name": "Item 18",
+    "amount": 14
+   }
+  ]
+ },
+ {
+  "title": "Without page totals",
+  "subreport": "plain.jasper",
+  "items": [
+   {
+    "name": "Item 01",
+    "amount": 10
+   },
+   {
+    "name": "Item 02",
+    "amount": 17
+   },
+   {
+    "name": "Item 03",
+    "amount": 24
+   },
+   {
+    "name": "Item 04",
+    "amount": 8
+   },
+   {
+    "name": "Item 05",
+    "amount": 15
+   },
+   {
+    "name": "Item 06",
+    "amount": 22
+   },
+   {
+    "name": "Item 07",
+    "amount": 6
+   },
+   {
+    "name": "Item 08",
+    "amount": 13
+   },
+   {
+    "name": "Item 09",
+    "amount": 20
+   },
+   {
+    "name": "Item 10",
+    "amount": 4
+   },
+   {
+    "name": "Item 11",
+    "amount": 11
+   },
+   {
+    "name": "Item 12",
+    "amount": 18
+   },
+   {
+    "name": "Item 13",
+    "amount": 25
+   },
+   {
+    "name": "Item 14",
+    "amount": 9
+   },
+   {
+    "name": "Item 15",
+    "amount": 16
+   },
+   {
+    "name": "Item 16",
+    "amount": 23
+   },
+   {
+    "name": "Item 17",
+    "amount": 7
+   },
+   {
+    "name": "Item 18",
+    "amount": 14
+   }
+  ]
+ },
+ {
+  "title": "Without page totals, over two pages",
+  "subreport": "plain.jasper",
+  "items": [
+   {
+    "name": "Item 01",
+    "amount": 10
+   },
+   {
+    "name": "Item 02",
+    "amount": 17
+   },
+   {
+    "name": "Item 03",
+    "amount": 24
+   },
+   {
+    "name": "Item 04",
+    "amount": 8
+   },
+   {
+    "name": "Item 05",
+    "amount": 15
+   },
+   {
+    "name": "Item 06",
+    "amount": 22
+   },
+   {
+    "name": "Item 07",
+    "amount": 6
+   },
+   {
+    "name": "Item 08",
+    "amount": 13
+   },
+   {
+    "name": "Item 09",
+    "amount": 20
+   },
+   {
+    "name": "Item 10",
+    "amount": 4
+   },
+   {
+    "name": "Item 11",
+    "amount": 11
+   },
+   {
+    "name": "Item 12",
+    "amount": 18
+   },
+   {
+    "name": "Item 13",
+    "amount": 25
+   },
+   {
+    "name": "Item 14",
+    "amount": 9
+   },
+   {
+    "name": "Item 15",
+    "amount": 16
+   },
+   {
+    "name": "Item 16",
+    "amount": 23
+   },
+   {
+    "name": "Item 17",
+    "amount": 7
+   },
+   {
+    "name": "Item 18",
+    "amount": 14
+   },
+   {
+    "name": "Item 19",
+    "amount": 21
+   },
+   {
+    "name": "Item 20",
+    "amount": 5
+   },
+   {
+    "name": "Item 21",
+    "amount": 12
+   },
+   {
+    "name": "Item 22",
+    "amount": 19
+   },
+   {
+    "name": "Item 23",
+    "amount": 3
+   },
+   {
+    "name": "Item 24",
+    "amount": 10
+   },
+   {
+    "name": "Item 25",
+    "amount": 17
+   },
+   {
+    "name": "Item 26",
+    "amount": 24
+   },
+   {
+    "name": "Item 27",
+    "amount": 8
+   },
+   {
+    "name": "Item 28",
+    "amount": 15
+   },
+   {
+    "name": "Item 29",
+    "amount": 22
+   },
+   {
+    "name": "Item 30",
+    "amount": 6
+   },
+   {
+    "name": "Item 31",
+    "amount": 13
+   },
+   {
+    "name": "Item 32",
+    "amount": 20
+   },
+   {
+    "name": "Item 33",
+    "amount": 4
+   },
+   {
+    "name": "Item 34",
+    "amount": 11
+   },
+   {
+    "name": "Item 35",
+    "amount": 18
+   },
+   {
+    "name": "Item 36",
+    "amount": 25
+   },
+   {
+    "name": "Item 37",
+    "amount": 9
+   }
+  ]
+ }
+]

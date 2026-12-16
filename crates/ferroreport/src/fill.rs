@@ -804,7 +804,7 @@ fn chart_over_run(
     images.runs += 1;
     let inner_env = EvalEnv { locale: env.locale, groovy: report.language == Language::Groovy, now: env.now };
     images.depth += 1;
-    let filled = fill_flow(&report, &records, params, fonts, images, &inner_env);
+    let filled = fill_flow(&report, &records, params, fonts, images, &inner_env, false);
     images.depth -= 1;
     let mut out = Vec::new();
     let mut top = y;
@@ -3328,14 +3328,23 @@ fn run_subreport(le: &mut LayoutEnv, sr: &SubreportElement) -> Result<(Arc<Vec<S
     let env = EvalEnv { locale: le.env.locale, groovy: report.language == Language::Groovy, now: le.env.now };
 
     count_run(le, &location)?;
-    let kept = refills(&report).then(|| params.clone());
+    let summary_only = !refills(&report) && summary_alone_differs(&report);
+    let kept = (refills(&report) || summary_only).then(|| params.clone());
     le.images.depth += 1;
-    let filled = fill_flow(&report, &records, params, le.fonts, le.images, &env);
+    let filled = fill_flow(&report, &records, params, le.fonts, le.images, &env, true);
     le.images.depth -= 1;
     let (segments, vars, delayed) = filled?;
     let returns =
         sr.returns.iter().map(|r| (r.to.clone(), r.calculation, vars.get(&r.from).cloned().unwrap_or(Value::Null))).collect();
-    let source = kept.map(|params| Refill { report, records, params, locale: le.env.locale.clone(), now: le.env.now });
+    let source = kept.map(|params| Refill {
+        report,
+        records,
+        params,
+        locale: le.env.locale.clone(),
+        now: le.env.now,
+        alone: true,
+        summary_only,
+    });
     Ok((content(le.images, segments, source, delayed), returns))
 }
 
@@ -4017,11 +4026,18 @@ fn run_dataset_report(le: &mut LayoutEnv, run: &DatasetRun, report: Report, what
     count_run(le, what)?;
     let kept = (paged && refills(&report)).then(|| params.clone());
     le.images.depth += 1;
-    let filled = fill_flow(&report, &records, params, le.fonts, le.images, &env);
+    let filled = fill_flow(&report, &records, params, le.fonts, le.images, &env, false);
     le.images.depth -= 1;
     let (segments, _, delayed) = filled?;
-    let source =
-        kept.map(|params| Refill { report: Arc::new(report), records, params, locale: le.env.locale.clone(), now: le.env.now });
+    let source = kept.map(|params| Refill {
+        report: Arc::new(report),
+        records,
+        params,
+        locale: le.env.locale.clone(),
+        now: le.env.now,
+        alone: false,
+        summary_only: false,
+    });
     Ok(content(le.images, segments, source, delayed))
 }
 
@@ -4060,7 +4076,7 @@ struct ContentIndex {
 impl ContentIndex {
     fn of(all: &[Segment]) -> ContentIndex {
         let headers = all.iter().enumerate().filter(|(_, s)| s.header && !s.footer).map(|(i, _)| i).collect();
-        let last_footer = all.iter().rposition(|s| s.footer);
+        let last_footer = all.iter().rposition(|s| s.footer && !s.header);
         ContentIndex { headers, last_footer, before: exact_sums(all) }
     }
 }
@@ -4119,7 +4135,10 @@ impl ContentRest {
         let mut footer = None;
         self.iter().filter_map(move |s| {
             if s.footer {
-                footer = Some(s);
+                // A page-start mark (see `Filler::flow_page_start`) is no page footer.
+                if !s.header {
+                    footer = Some(s);
+                }
                 None
             } else {
                 Some((s, footer))
@@ -4132,7 +4151,9 @@ impl ContentRest {
         let mut footer = None;
         self.heads.iter().copied().chain(self.from..self.all.len()).filter_map(move |i| {
             if self.all[i].footer {
-                footer = Some(i);
+                if !self.all[i].header {
+                    footer = Some(i);
+                }
                 None
             } else {
                 Some((i, footer))
@@ -4181,7 +4202,32 @@ impl ContentRest {
         } else {
             self.from + (last - n) + 1
         };
+        // Cut where a page of the summary alone starts: no headers printed again on it.
+        if last >= n && self.all[from..].iter().take_while(|s| s.footer).any(|s| s.header) {
+            heads.clear();
+        }
         Some(ContentRest { all: self.all.clone(), heads, from, index: self.index.clone() })
+    }
+}
+
+impl ContentRest {
+    /// Whether the content cut before its band `k` goes on with a page of the summary alone
+    /// (a page-start mark comes right before that band, see `Filler::flow_page_start`).
+    fn bare_before(&self, k: usize) -> bool {
+        let mut bands = 0;
+        let mut bare = false;
+        for s in self.iter() {
+            if s.footer {
+                bare |= s.header;
+                continue;
+            }
+            if bands == k {
+                return bare;
+            }
+            bands += 1;
+            bare = false;
+        }
+        false
     }
 }
 
@@ -4222,6 +4268,17 @@ fn refills(report: &Report) -> bool {
         && (report.variables.iter().any(|v| matches!(v.reset, ResetType::Page | ResetType::Column)) || waits_for_pages(report))
 }
 
+/// Whether a subreport's summary prints differently on a page of its own than under its last
+/// rows (see `Filler::flow_summary_alone`): without the page and column headers before it and
+/// the column and page footers after it. Such a subreport is filled again for that page where
+/// the report it is in breaks the page right before its summary.
+fn summary_alone_differs(report: &Report) -> bool {
+    !report.horizontal
+        && report.last_page_footer.is_none()
+        && report.summary.is_some()
+        && [&report.page_header, &report.column_header, &report.column_footer, &report.page_footer].iter().any(|b| b.is_some())
+}
+
 /// Whether a report has texts or charts evaluated when the page or column ends outside its
 /// page footers, which are laid out where each page ends (see `Filler::flow_footer`).
 fn waits_for_pages(report: &Report) -> bool {
@@ -4256,6 +4313,13 @@ pub(crate) struct Refill {
     params: HashMap<String, Value>,
     locale: crate::format::Locale,
     now: chrono::NaiveDateTime,
+    /// A subreport's: its summary takes a page of its own where the page breaks right before
+    /// it (see [`FlowBreaks::alone`]).
+    alone: bool,
+    /// Filled again only where it is cut right before its summary: it has no page or column
+    /// variables, and only its summary's page changes with where the page breaks (see
+    /// [`summary_alone_differs`]).
+    summary_only: bool,
 }
 
 /// Filled content that is filled again where it is cut (see [`Refill`]). `confirmed`: the cuts
@@ -4395,6 +4459,9 @@ struct FromLastFill {
 struct FlowBreaks<'b> {
     at: &'b [usize],
     room: Option<f32>,
+    /// A subreport's content: its summary takes a page of its own where the page breaks right
+    /// before it (see `Filler::flow_summary_alone`).
+    alone: bool,
 }
 
 /// The content an element holds, kept with what it was filled from when it is filled again
@@ -4439,8 +4506,15 @@ fn refill(le: &mut LayoutEnv, source: &Refill, at: &[usize], room: Option<f32>) 
     count_run(le, &source.report.name)?;
     let read = le.images.rows_read;
     le.images.depth += 1;
-    let filled =
-        fill_flow_at(&source.report, &source.records, source.params.clone(), le.fonts, le.images, &env, &FlowBreaks { at, room });
+    let filled = fill_flow_at(
+        &source.report,
+        &source.records,
+        source.params.clone(),
+        le.fonts,
+        le.images,
+        &env,
+        &FlowBreaks { at, room, alone: source.alone },
+    );
     le.images.depth -= 1;
     le.images.rows_read = read;
     let (segments, _, foreseen, delayed) = filled?;
@@ -4549,6 +4623,9 @@ fn settle_cut(le: &mut LayoutEnv, mut all: Shared, room: f32) -> Result<(Shared,
         confirmed.push(g);
         let (rest, foreseen, room_next, delayed) = if r.foreseen.first() == Some(&g) {
             (content.after(k), r.foreseen[1..].to_vec(), r.room, r.delayed.clone())
+        } else if r.source.summary_only && !content.bare_before(k) {
+            // Only the page the summary starts changes with where the page breaks.
+            (content.after(k), r.foreseen.clone(), r.room, r.delayed.clone())
         } else {
             let room_next = (!r.confirmed.is_empty()).then_some(room);
             let (full, foreseen, delayed) = refill(le, &r.source, &confirmed, room_next)?;
@@ -4806,6 +4883,9 @@ struct Filler<'a> {
     flow_footers: bool,
     /// Something other than page and column headers has been printed in subreport mode.
     flow_started: bool,
+    /// Subreport mode, in a subreport: where the page breaks right before the summary, the
+    /// summary takes a page of its own (see `Filler::flow_summary_alone`).
+    summary_alone: bool,
     /// Subreport mode: where the report this content is in breaks the page (`flow_break`).
     paging: FlowPaging,
 }
@@ -6356,7 +6436,14 @@ impl<'a> Filler<'a> {
                     Some(mut l) if here && self.offset_y + h <= self.body_limit() + 1e-3 => {
                         if self.flow.is_some() {
                             self.flow_footer(Values::Committed)?;
-                            if self.flow_break(l.height, Values::Committed)? {
+                            let broke = self.flow_break(l.height, Values::Committed)?;
+                            if self.summary_alone {
+                                self.flow_page_start();
+                                if broke {
+                                    return self.flow_summary_alone(summary, &mut charged);
+                                }
+                            }
+                            if broke {
                                 if let Some(again) = self.once(&mut charged, |f| f.layout(summary, Values::Committed))? {
                                     l = again;
                                 }
@@ -6395,6 +6482,51 @@ impl<'a> Filler<'a> {
             }
         }
         self.resolve_pending(|_| true, Values::Committed)
+    }
+
+    /// In subreport mode, before the summary: a mark (a segment that is both a header and a
+    /// footer, empty) where a page of the summary alone starts if the content is cut right
+    /// there. The page and column headers are not printed again on it (see
+    /// [`ContentRest::after`]).
+    fn flow_page_start(&mut self) {
+        let local = self.pages.len() - 1;
+        let at = self.pages[local].items.len();
+        let y = self.offset_y;
+        if let Some(marks) = &mut self.flow {
+            marks.push(FlowMark { y, height: 0.0, items: at..at, header: true, footer: true });
+        }
+    }
+
+    /// In a subreport, the summary on a page of its own, where the page breaks right before it
+    /// (JasperReports' `fillSummaryNoLastFooterNewPage`: the column and page footers ended the
+    /// page before): no column header above it or column footer under it, and the page header
+    /// and the page footer only with `isSummaryWithPageHeaderAndFooter`, the page footer right
+    /// under the summary, as a subreport's floats.
+    fn flow_summary_alone(&mut self, summary: &Band, charged: &mut usize) -> Result<()> {
+        let r = self.report;
+        let mode = Values::Committed;
+        let bands = r.summary_with_page_header_and_footer;
+        if let Some(b) = r.page_header.as_ref().filter(|_| bands) {
+            self.print_band_at_offset(b, mode)?;
+        }
+        if let Some(l) = self.once(charged, |f| f.layout(summary, mode))? {
+            let (y, h) = (self.offset_y, l.height);
+            self.emit(l, y);
+            self.offset_y += h;
+        }
+        self.footers_done = true;
+        if bands {
+            self.increment_charts(|i| *i == crate::chart::Increment::Page, mode)?;
+            if let Some(pf) = &r.page_footer {
+                if let Some(l) = self.layout_footer(pf, mode)? {
+                    let (y, h) = (self.offset_y, l.height);
+                    self.emit(l, y);
+                    self.offset_y += h;
+                }
+            }
+            self.resolve_pending(|t| matches!(t.time, EvaluationTime::Page | EvaluationTime::Column), mode)?;
+        }
+        self.resolve_pending(|_| true, mode)
     }
 
     /// Whether a band prints: its `printWhenExpression`, if any, is true.
@@ -6933,8 +7065,10 @@ fn fill_flow(
     fonts: &mut FontSet,
     images: &mut ImageStore,
     env: &EvalEnv,
+    alone: bool,
 ) -> Result<(Vec<Segment>, HashMap<String, Value>, Delayed)> {
-    let (segments, vars, _, delayed) = fill_flow_at(report, records, params, fonts, images, env, &FlowBreaks::default())?;
+    let breaks = FlowBreaks { alone, ..FlowBreaks::default() };
+    let (segments, vars, _, delayed) = fill_flow_at(report, records, params, fonts, images, env, &breaks)?;
     Ok((segments, vars, delayed))
 }
 
@@ -6985,6 +7119,8 @@ fn fill_flow_inner(
     // The column footer prints with it where a page ends (see `Filler::page_end_footers`).
     filler.flow_footers =
         !report.horizontal && [&report.column_footer, &report.page_footer].into_iter().flatten().any(|b| !fixed_band(b));
+    // JasperReports' fillSummaryNoLastFooterNewPage, in a subreport filled a page at a time.
+    filler.summary_alone = breaks.alone && !report.horizontal && report.last_page_footer.is_none();
     filler.row_heights = row_heights;
     // The content starts with its top margin, when it has one, as a segment of its own.
     let top = usize::from(report.margins.top > 0.0);
@@ -7263,6 +7399,7 @@ fn new_filler<'a>(
         flow_header: false,
         flow_footers: false,
         flow_started: false,
+        summary_alone: false,
         paging: FlowPaging::default(),
     })
 }

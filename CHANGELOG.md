@@ -6,6 +6,14 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 
 ## Unreleased
 
+- A subreport's summary that fits the page, but not together with the subreport's column and
+  page footers, now goes alone on the next page, as in JasperReports (#260): the footers end the
+  page before, and the summary's page has no column header, column footer or page footer (with
+  `isSummaryWithPageHeaderAndFooter`, the page header above it and the page footer right under
+  it). Before, the column header was printed again above it and the column and page footers
+  under it, with `null` page totals. Such a subreport without page totals is filled again for
+  that page only. Fixture `93-subreport-summary-next-page`, identical to JasperReports 6.20.6
+  and 7.1.1.
 - A summary in a report with a last page footer goes where JasperReports puts it (#201). It stays
   under the detail when it fits above the column footer and the last page footer, which then end
   that page even when the summary goes on over the next pages (the page footer was printed
