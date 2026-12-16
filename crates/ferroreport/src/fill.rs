@@ -6580,7 +6580,9 @@ impl<'a> Filler<'a> {
     fn finish(&mut self) -> Result<()> {
         let r = self.report;
         self.increment_charts(|i| *i == crate::chart::Increment::Report, Values::Committed)?;
-        if self.flow.is_none() && !r.horizontal {
+        // A subreport filled a page at a time (`sub`) has no fixed page height: its footers
+        // follow its content, so its summary is placed below.
+        if self.flow.is_none() && self.sub.is_none() && !r.horizontal {
             self.summary_paged()?;
             return self.resolve_pending(|_| true, Values::Committed);
         }
