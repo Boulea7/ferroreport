@@ -4737,10 +4737,15 @@ fn run_inputs(
     Ok((params, records))
 }
 
-fn report_env<'a>(params: &HashMap<String, Value>, env: &EvalEnv<'a>) -> EvalEnv<'a> {
+fn report_env<'a>(report: &Report, params: &mut HashMap<String, Value>, env: &EvalEnv<'a>) -> EvalEnv<'a> {
     let locale = match params.get("REPORT_LOCALE") {
         Some(Value::Str(tag)) => crate::format::Locale::from_tag(tag),
-        _ => env.locale,
+        Some(_) => env.locale,
+        None => {
+            let tag = crate::format::locale::report_default(report);
+            params.insert("REPORT_LOCALE".into(), Value::str(tag.unwrap_or(env.locale.tag)));
+            tag.map(crate::format::Locale::from_tag).unwrap_or(env.locale)
+        }
     };
     EvalEnv { locale, ..*env }
 }
@@ -4774,11 +4779,10 @@ pub(crate) fn resolve_params(
     mut params: HashMap<String, Value>,
     env: &EvalEnv,
 ) -> Result<HashMap<String, Value>> {
-    let env = report_env(&params, env);
+    let env = report_env(report, &mut params, env);
     for name in ["REPORT_PARAMETERS_MAP", "REPORT_CONNECTION", "REPORT_DATA_SOURCE", "REPORT_SCRIPTLET", "REPORT_MAX_COUNT"] {
         params.entry(name.to_string()).or_insert(Value::Null);
     }
-    params.entry("REPORT_LOCALE".into()).or_insert_with(|| Value::str(env.locale.tag));
     // As JasperReports: the template's default time zone, else the machine's (UTC here).
     params
         .entry("REPORT_TIME_ZONE".into())
@@ -7651,7 +7655,7 @@ fn new_filler<'a>(
     images: &'a mut ImageStore,
     env: &EvalEnv<'a>,
 ) -> Result<Filler<'a>> {
-    let env = report_env(&params, env);
+    let env = report_env(report, &mut params, env);
     fonts.set_language(env.locale.tag);
     // Built-in variables, in the order Jasper declares them.
     let count_var = |name: String, reset: ResetType| VarDef {
@@ -7694,7 +7698,6 @@ fn new_filler<'a>(
     for name in builtin_params {
         params.entry(name.to_string()).or_insert(Value::Null);
     }
-    params.entry("REPORT_LOCALE".into()).or_insert_with(|| Value::str(env.locale.tag));
     // The texts of `$R{key}`: the report's own bundle, or the one it was handed (a table or
     // list inside a report uses the report's). The bundle is the one of `REPORT_LOCALE`, as in
     // JasperReports: `fr_MC`'s, though its numbers are written with `fr_FR`'s data.

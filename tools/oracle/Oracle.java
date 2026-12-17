@@ -54,7 +54,7 @@ public class Oracle {
             }
         }
         Map<String, Object> params = new HashMap<>();
-        params.put(JRParameter.REPORT_LOCALE, Locale.US);
+        // Leave REPORT_LOCALE to JasperReports (default.locale, then the JVM's en_US).
         params.put(JRParameter.REPORT_TIME_ZONE, ZONE);
         if (args.length > 3) {
             Map<String, Class<?>> ptypes = new HashMap<>();
