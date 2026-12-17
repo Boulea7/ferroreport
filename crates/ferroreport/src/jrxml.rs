@@ -1041,6 +1041,7 @@ struct Parser {
     /// The report's default time zone (`net.sf.jasperreports.default.timezone`), from its
     /// properties or a `jasperreports.properties` among the resources.
     default_time_zone: Option<String>,
+    default_locale: Option<String>,
     /// Paragraph settings of the text elements (and conditional-style variants) that have any,
     /// by [`crate::paragraph::handle`] (see [`crate::model::PARAGRAPH`]).
     paragraphs: std::collections::BTreeMap<u64, crate::paragraph::Paragraph>,
@@ -1283,6 +1284,7 @@ impl Parser {
             xml_themes: Vec::new(),
             themes: HashMap::new(),
             default_time_zone: None,
+            default_locale: None,
             paragraphs: Default::default(),
             own_classes: own_classes(root),
         };
@@ -1299,16 +1301,21 @@ impl Parser {
             .map(|(_, v)| v.trim().to_string())
             .or_else(|| load("jasperreports.properties").and_then(|b| java_property(&String::from_utf8_lossy(&b), THEME)));
         parser.xml_themes = xml_chart_themes(load);
-        // The time zone a report fills in when it is given no REPORT_TIME_ZONE
-        // (JRFillDataset.defaultTimeZone): the report's property, else the one of
-        // jasperreports.properties; empty, the machine's (for ferroreport, the renderer's).
+        // JRFillDataset.defaultLocale and defaultTimeZone: the report's property, else
+        // jasperreports.properties. An empty value leaves the renderer's default in effect.
+        let property = |key: &str| {
+            parser
+                .report_properties
+                .iter()
+                .find(|(k, _)| k == key)
+                .map(|(_, v)| v.clone())
+                .or_else(|| load("jasperreports.properties").and_then(|b| java_property(&String::from_utf8_lossy(&b), key)))
+        };
+        parser.default_locale = property(crate::format::locale::DEFAULT_LOCALE)
+            .filter(|tag| !tag.trim().is_empty())
+            .map(|tag| crate::format::locale::requested_tag(tag.trim()));
         const ZONE: &str = crate::format::zone::DEFAULT_TIME_ZONE;
-        let zone = parser
-            .report_properties
-            .iter()
-            .find(|(k, _)| k == ZONE)
-            .map(|(_, v)| v.clone())
-            .or_else(|| load("jasperreports.properties").and_then(|b| java_property(&String::from_utf8_lossy(&b), ZONE)));
+        let zone = property(ZONE);
         parser.default_time_zone = zone.filter(|z| !z.is_empty()).map(|z| match crate::format::zone::TimeZone::parse(z.trim()) {
             Some(_) => z.trim().to_string(),
             None => {
@@ -1411,14 +1418,17 @@ impl Parser {
                 });
             }
         }
-        // The default time zone has no place in the model in 1.x: it is the default of a hidden
-        // parameter of the property's name (crate::format::zone::DEFAULT_TIME_ZONE).
-        if let Some(zone) = &self.default_time_zone {
-            if !parameters.iter().any(|p| p.name == crate::format::zone::DEFAULT_TIME_ZONE) {
+        // The 1.x model keeps the report's locale and time zone as hidden parameter defaults.
+        for (name, value) in [
+            (crate::format::locale::DEFAULT_LOCALE_PARAM, &self.default_locale),
+            (crate::format::zone::DEFAULT_TIME_ZONE, &self.default_time_zone),
+        ] {
+            let Some(value) = value else { continue };
+            if !parameters.iter().any(|p| p.name == name) {
                 parameters.push(Parameter {
-                    name: crate::format::zone::DEFAULT_TIME_ZONE.to_string(),
+                    name: name.to_string(),
                     class: JavaType::String,
-                    default: Some(Expr::Lit(crate::value::Value::str(zone.as_str()))),
+                    default: Some(Expr::Lit(crate::value::Value::str(value.as_str()))),
                 });
             }
         }
@@ -1574,8 +1584,12 @@ impl Parser {
     fn dataset(&mut self, node: &Node) -> Result<Dataset> {
         let mut parameters = Vec::new();
         for p in node.children_named("parameter") {
+            let name = p.attr("name").unwrap_or_default();
+            if name.contains('\0') {
+                return Err(Error::template("NUL in parameter name"));
+            }
             parameters.push(Parameter {
-                name: p.attr("name").unwrap_or_default().to_string(),
+                name: name.to_string(),
                 class: JavaType::from_class_name(p.attr("class").unwrap_or("java.lang.String")),
                 default: self.child_expr(p, &["defaultValueExpression"])?,
             });

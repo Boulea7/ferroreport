@@ -453,7 +453,12 @@ fn method(recv: Value, name: &str, args: Vec<Value>, env: &EvalEnv) -> Result<Va
         _ => {}
     }
     if let Value::Str(s) = &recv {
-        if let Some(v) = locale_method(s, name, &args, env)? {
+        let value = match (name, args.as_slice()) {
+            ("getID", []) => zone::TimeZone::normalized_id(s).map(Value::str),
+            ("getID", _) => None,
+            _ => locale_method(s, name, &args, env)?,
+        };
+        if let Some(v) = value {
             return Ok(v);
         }
     }
@@ -1055,6 +1060,15 @@ mod tests {
         let env = EvalEnv { locale: &EN_US, groovy: false, now: chrono::NaiveDateTime::default() };
         let not_a_tag = parse_expr("\"not a locale\".getDisplayName()", false).unwrap();
         assert!(eval(&not_a_tag, &Map(HashMap::new()), &env).is_err());
+    }
+
+    #[test]
+    fn get_id_requires_a_zone_and_no_arguments() {
+        let env = EvalEnv { locale: &EN_US, groovy: false, now: chrono::NaiveDateTime::default() };
+        for src in [r#""not a zone".getID()"#, r#""en_US".getID()"#, r#""UTC".getID(null)"#, r#""PST".getID(1)"#] {
+            let error = eval(&parse_expr(src, false).unwrap(), &Map(HashMap::new()), &env).unwrap_err();
+            assert!(matches!(&error, Error::Eval(m) if m == "unsupported method String.getID()"), "{src}: {error}");
+        }
     }
 
     #[test]

@@ -20,8 +20,8 @@ import java.util.*;
  * folder and the other folders, in that order, as ferroreport looks them up; none of them is
  * written to. Answers one line per job on standard output:
  *   id, ok|error, pages, compile milliseconds, fill and PDF export milliseconds, message
- * Rows and parameters are converted to the classes the template declares; the locale is en_US
- * and the time zone UTC (or the one the template names), as ferroreport's defaults.
+ * Rows and parameters are converted to the classes the template declares; the locale and time zone
+ * default to en_US and UTC unless the template names its own.
  */
 public class MigrateCheck {
     public static void main(String[] args) throws Exception {
@@ -71,7 +71,7 @@ public class MigrateCheck {
                 Map<String, Class<?>> types = new HashMap<>();
                 if (report.getFields() != null) for (JRField f : report.getFields()) types.put(f.getName(), f.getValueClass());
                 Map<String, Object> params = new HashMap<>();
-                params.put(JRParameter.REPORT_LOCALE, Locale.US);
+                // Leave REPORT_LOCALE to JasperReports (default.locale, then the JVM's en_US).
                 if (!job[3].equals("-")) {
                     Map<String, Class<?>> ptypes = new HashMap<>();
                     for (JRParameter p : report.getParameters()) ptypes.put(p.getName(), p.getValueClass());
@@ -153,6 +153,7 @@ public class MigrateCheck {
             if (type == Float.class) return (float) v.asDouble();
             if (type == BigDecimal.class) return new BigDecimal(v.asText());
             if (type == Boolean.class) return v.asBoolean();
+            if (type == Locale.class) return Locale.forLanguageTag(v.asText().replace('_', '-'));
             if (type == TimeZone.class) return TimeZone.getTimeZone(v.asText());
             if (Date.class.isAssignableFrom(type)) {
                 if (v.isIntegralNumber()) return new Date(v.asLong());

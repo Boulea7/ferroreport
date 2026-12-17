@@ -194,7 +194,8 @@ impl Renderer {
     }
 
     /// Sets the default locale for number and date formatting (`en_US`, `es_DO`, `es_ES`, ...).
-    /// A string `REPORT_LOCALE` parameter takes precedence for the report being filled.
+    /// The template's [`format::locale::DEFAULT_LOCALE`] takes precedence over this default,
+    /// and a string `REPORT_LOCALE` parameter wins over both.
     /// A tag without data of its own formats with the closest locale (`fr_MC` with `fr_FR`'s,
     /// an unknown language with `en_US`'s) but stays the report's locale: it is the value of
     /// `REPORT_LOCALE`, resource bundles are looked up for it (`messages_fr_MC`, then
@@ -220,11 +221,11 @@ impl Renderer {
         self
     }
 
-    /// `params` with the renderer's locale as `REPORT_LOCALE` and, as `REPORT_TIME_ZONE`, the
-    /// time zone the template names ([`format::zone::DEFAULT_TIME_ZONE`]) or else the
-    /// renderer's, unless they give them.
+    /// Fill in missing locale and time zone parameters from the report, then the renderer.
     fn with_locale(&self, report: &Report, mut params: HashMap<String, Value>) -> HashMap<String, Value> {
-        params.entry("REPORT_LOCALE".into()).or_insert_with(|| Value::str(self.locale_tag.as_str()));
+        params
+            .entry("REPORT_LOCALE".into())
+            .or_insert_with(|| Value::str(format::locale::report_default(report).unwrap_or(&self.locale_tag)));
         if let Some(zone) = format::zone::report_default(report).or(self.time_zone.as_deref()) {
             params.entry("REPORT_TIME_ZONE".into()).or_insert_with(|| Value::str(zone));
         }
