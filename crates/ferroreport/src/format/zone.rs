@@ -148,6 +148,15 @@ impl TimeZone {
         custom_offset(id.strip_prefix("GMT")?).map(|seconds| TimeZone(Kind::Fixed { seconds, names: None }))
     }
 
+    /// Java's getID preserves aliases and normalizes custom offsets, including the sign of zero.
+    pub(crate) fn normalized_id(id: &str) -> Option<String> {
+        let id = id.trim();
+        Some(match Self::parse(id)?.0 {
+            Kind::Fixed { seconds, names: None } => gmt_offset(seconds / 60, id.starts_with("GMT-")),
+            _ => id.to_string(),
+        })
+    }
+
     /// Like [`TimeZone::parse`], for the value of `REPORT_TIME_ZONE` or the report's
     /// `net.sf.jasperreports.default.timezone`, with the error a report gets for an ID it cannot
     /// read.
@@ -246,11 +255,16 @@ impl TimeZone {
             // A custom ID, or a zone Java does not know: Java writes the offset.
             None => {
                 let minutes = seconds / 60;
-                let sign = if minutes < 0 { '-' } else { '+' };
-                format!("GMT{sign}{:02}:{:02}", minutes.abs() / 60, minutes.abs() % 60)
+                gmt_offset(minutes, minutes < 0)
             }
         }
     }
+}
+
+fn gmt_offset(minutes: i32, negative: bool) -> String {
+    let minutes = minutes.abs();
+    let sign = if negative { '-' } else { '+' };
+    format!("GMT{sign}{:02}:{:02}", minutes / 60, minutes % 60)
 }
 
 /// The text of name `slot` (standard short, standard long, daylight short, daylight long) of
