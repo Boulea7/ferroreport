@@ -74,6 +74,7 @@ RENDER OPTIONS:
                                 modify, annotate, fill, accessibility, assemble, all (comma
                                 separated; default none). Encrypts the PDF too
     -l, --locale <tag>          Locale for numbers and dates (default: en_US)
+                                A template's net.sf.jasperreports.default.locale wins over it
         --time-zone <id>        Time zone dates are written in, as REPORT_TIME_ZONE
                                 (America/Santo_Domingo, Europe/Madrid, GMT-04:00; default: UTC).
                                 A template's net.sf.jasperreports.default.timezone wins over it
@@ -1699,14 +1700,7 @@ fn doctor(args: &[String]) -> CliResult {
     );
     println!(
         "  {} parameters, {} fields, {} variables, {} groups",
-        // The template's own parameters, not the hidden ones ferroreport keeps settings in.
-        report
-            .parameters
-            .iter()
-            .filter(|p| p.name != ferroreport::text::HYPHENATE
-                && p.name != ferroreport::text::PARAGRAPHS
-                && p.name != ferroreport::format::zone::DEFAULT_TIME_ZONE)
-            .count(),
+        report.input_parameter_names().count(),
         report.fields.len(),
         report.variables.len(),
         report.groups.len()

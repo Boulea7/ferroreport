@@ -1,5 +1,21 @@
 //! Locale data needed by the number and date formatters (a small CLDR subset).
 
+/// The property in the template or `jasperreports.properties` that supplies the locale
+/// when no `REPORT_LOCALE` is given.
+pub const DEFAULT_LOCALE: &str = "net.sf.jasperreports.default.locale";
+
+// As for crosstab settings, XML forbids NUL. A parameter named after the property
+// can therefore coexist with the hidden parameter that carries it in the 1.x model.
+pub(crate) const DEFAULT_LOCALE_PARAM: &str = "\0defaultLocale";
+
+pub(crate) fn report_default(report: &crate::model::Report) -> Option<&str> {
+    let p = report.parameters.iter().find(|p| p.name == DEFAULT_LOCALE_PARAM)?;
+    match &p.default {
+        Some(crate::expr::Expr::Lit(crate::value::Value::Str(tag))) => Some(tag),
+        _ => None,
+    }
+}
+
 /// Symbols and names for one locale.
 #[derive(Debug, Clone)]
 pub struct Locale {

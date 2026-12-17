@@ -586,3 +586,69 @@ fn era_names_reach_report_fields_and_expressions() {
         assert_eq!(template_lines(&template, Renderer::new().locale("ja_JP"), serde_json::json!({})), vec![era; 4]);
     }
 }
+
+#[test]
+fn the_default_locale_property() {
+    use serde_json::json;
+
+    let template = TEMPLATE.replace("<title>", r#"<property name="net.sf.jasperreports.default.locale" value="fr_MC"/><title>"#);
+    let resources =
+        || renderer("en_US").resource("jasperreports.properties", b"net.sf.jasperreports.default.locale=de_DE\n".to_vec());
+    let english = lines(renderer("en_US"), json!({}));
+    let french = lines(renderer("fr_MC"), json!({}));
+    let german = lines(renderer("de_DE"), json!({}));
+    assert_eq!(
+        lines(Renderer::new().resource("messages.properties", b"greeting=Hello\nbase=base\nlang=none\n".to_vec()), json!({})),
+        english
+    );
+    assert_eq!(template_lines(&template, renderer("en_US"), json!({})), french);
+    assert_eq!(template_lines(&template, renderer("en_US"), json!({"REPORT_LOCALE": "de_DE"})), german);
+    assert_eq!(lines(resources(), json!({})), german);
+    assert_eq!(template_lines(&template, resources(), json!({})), french);
+    assert_eq!(lines(resources(), json!({"REPORT_LOCALE": "fr_MC"})), french);
+    // An empty template property masks the resource. Other values follow Renderer::locale.
+    assert_eq!(template_lines(&template.replace("fr_MC", ""), resources(), json!({})), english);
+    for tag in ["fr-mc", "invalid"] {
+        assert_eq!(
+            template_lines(&template.replace("fr_MC", tag), renderer("de_DE"), json!({})),
+            lines(renderer(tag), json!({}))
+        );
+    }
+}
+
+#[test]
+fn a_parameter_named_like_the_default_locale_property_is_independent() {
+    use serde_json::json;
+
+    let template = r#"<jasperReport name="locale" whenNoDataType="AllSectionsNoDetail">
+      <parameter name="net.sf.jasperreports.default.locale" class="java.lang.String">
+        <defaultValueExpression>"de_DE"</defaultValueExpression>
+      </parameter>
+      <title><band height="20">
+        <textField><reportElement x="0" y="0" width="300" height="20"/>
+          <textFieldExpression>$P{REPORT_LOCALE} + "|" + $P{net.sf.jasperreports.default.locale}</textFieldExpression>
+        </textField>
+      </band></title>
+    </jasperReport>"#;
+    let property = r#"<property name="net.sf.jasperreports.default.locale" value="fr_FR"/>"#;
+    let both = template.replace("<parameter ", &format!("{property}<parameter "));
+    assert_eq!(template_lines(template, Renderer::new(), json!({})), ["en_US|de_DE"]);
+    assert_eq!(template_lines(&both, Renderer::new(), json!({})), ["fr_FR|de_DE"]);
+    assert_eq!(template_lines(&both, Renderer::new(), json!({"REPORT_LOCALE": "es_DO"})), ["es_DO|de_DE"]);
+    let no_default = both.replace(r#"<defaultValueExpression>"de_DE"</defaultValueExpression>"#, "");
+    let params = json!({"net.sf.jasperreports.default.locale": "user"});
+    assert_eq!(template_lines(&no_default, Renderer::new(), params), ["fr_FR|user"]);
+
+    for source in [template, &both, &no_default] {
+        let report = ferroreport::parse(source).unwrap();
+        assert_eq!(report.input_parameter_names().collect::<Vec<_>>(), ["net.sf.jasperreports.default.locale"]);
+    }
+}
+
+#[test]
+fn a_template_cannot_declare_the_hidden_locale_parameter() {
+    for nul in ["\0", "&#0;", "&#x0;"] {
+        let template = format!(r#"<jasperReport name="test"><parameter name="{nul}defaultLocale"/></jasperReport>"#);
+        assert!(ferroreport::parse(&template).is_err());
+    }
+}

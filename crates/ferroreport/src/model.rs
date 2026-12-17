@@ -748,6 +748,16 @@ pub struct PdfSettings {
 }
 
 impl Report {
+    /// Parameter names for template inspection, excluding settings stored as hidden parameters.
+    pub fn input_parameter_names(&self) -> impl Iterator<Item = &str> {
+        self.parameters.iter().map(|p| p.name.as_str()).filter(|&name| {
+            name != crate::text::HYPHENATE
+                && name != crate::text::PARAGRAPHS
+                && name != crate::format::zone::DEFAULT_TIME_ZONE
+                && name != crate::format::locale::DEFAULT_LOCALE_PARAM
+        })
+    }
+
     pub fn field(&self, name: &str) -> Option<&Field> {
         self.fields.iter().find(|f| f.name == name)
     }
