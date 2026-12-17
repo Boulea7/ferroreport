@@ -159,6 +159,7 @@ struct Page {
     page: PrintPage,
     /// Its width and height (those of its part's report).
     size: (f32, f32),
+    landscape: bool,
     /// The part filling it came from, counted in the order parts are filled.
     fill: usize,
     /// The sheet name, carried by the first page of this part.
@@ -358,8 +359,10 @@ pub(super) fn fill(
         .into_iter()
         .map(|mut p| {
             let override_size = (p.size != size).then_some(p.size);
-            if override_size.is_some() || p.part_name.is_some() {
-                p.page.items.insert(0, page_size_item(override_size, p.part_name));
+            if override_size.is_some() || p.part_name.is_some() || p.landscape != report.landscape {
+                // A size marker without a part name must carry dimensions, even if only orientation changed.
+                let size = if p.part_name.is_some() { override_size } else { Some(p.size) };
+                p.page.items.insert(0, page_size_item(size, p.landscape, p.part_name));
             }
             p.page
         })
@@ -590,7 +593,11 @@ fn fill_part(f: &mut Filler, run: &mut Run, el: &Element, settings: &Settings, m
         f.apply_return(i, calculation, value);
     }
     let size = (doc.page_width, doc.page_height);
-    Ok(doc.pages.into_iter().map(|page| Page { page, size, fill, part_name: part_name.take() }).collect())
+    Ok(doc
+        .pages
+        .into_iter()
+        .map(|page| Page { page, size, landscape: doc.landscape, fill, part_name: part_name.take() })
+        .collect())
 }
 
 /// Whether a report prints `MASTER_CURRENT_PAGE` or `MASTER_TOTAL_PAGES` itself.

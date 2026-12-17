@@ -207,8 +207,8 @@ pub(crate) struct PageGrid<'a> {
     pub cells: Vec<Vec<Cell<'a>>>,
 }
 
-/// Lays a page out on the shared column cuts (marking the columns elements start in).
-pub(crate) fn layout<'a>(nodes: &'a [Node<'a>], xcuts: &mut Cuts, height: i32, nature: Nature) -> PageGrid<'a> {
+/// Vertical cuts for the page, also used to locate a linked page's first row.
+pub(crate) fn row_cuts(nodes: &[Node<'_>], height: i32, nature: Nature) -> Cuts {
     fn add_rows(nodes: &[Node<'_>], nature: Nature, cuts: &mut Cuts) {
         for n in nodes.iter().filter(|n| n.exported(nature)) {
             cuts.add(n.y);
@@ -220,6 +220,12 @@ pub(crate) fn layout<'a>(nodes: &'a [Node<'a>], xcuts: &mut Cuts, height: i32, n
     }
     let mut rows = Cuts::with(&[0, height]);
     add_rows(nodes, nature, &mut rows);
+    rows
+}
+
+/// Lays a page out on the shared column cuts (marking the columns elements start in).
+pub(crate) fn layout<'a>(nodes: &'a [Node<'a>], xcuts: &mut Cuts, height: i32, nature: Nature) -> PageGrid<'a> {
+    let rows = row_cuts(nodes, height, nature);
     let cells = vec![vec![Cell::Empty(CellStyle::default()); xcuts.spans()]; rows.spans()];
     let mut g = Layout { nature, xcuts, rows, cells };
     g.place_all(nodes);

@@ -6,6 +6,8 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 
 ## Unreleased
 
+- XLSX and ODS match JasperReports 6.20.6's report-book print setup and name only each part's
+  first page, while keeping local links to later pages working (#292).
 - XLSX and ODS export report books with one named sheet per part (#238).
 - Reports use `net.sf.jasperreports.default.locale` from the template or a `jasperreports.properties`
   among the resources when no `REPORT_LOCALE` is given, ahead of `--locale` (#282).

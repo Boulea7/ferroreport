@@ -363,6 +363,96 @@ fn report_book_spreadsheets_keep_the_parts_in_sheet_order() {
     }
 }
 
+fn xml_attribute<'a>(tag: &'a str, attribute: &str) -> &'a str {
+    let prefix = format!("{attribute}=\"");
+    tag.split_once(&prefix).unwrap().1.split('"').next().unwrap()
+}
+
+fn tag_by_attribute<'a>(xml: &'a str, element: &str, attribute: &str, value: &str) -> &'a str {
+    let attr = format!("{attribute}=\"{value}\"");
+    let prefix = format!("<{element} ");
+    xml.split(&prefix).skip(1).map(|s| s.split('>').next().unwrap()).find(|s| s.contains(&attr)).unwrap()
+}
+
+#[test]
+fn report_book_spreadsheets_match_part_print_setup_and_anchors() {
+    let (renderer, mut book) = load("79-report-book").fill();
+    let summary = book.pages.last_mut().unwrap();
+    let PrintItem::Link(marker) = &mut summary.items[0] else { panic!("missing Summary part marker") };
+    // One Letter part among A4 parts separates the orientation and paper-size checks.
+    let marker = Arc::make_mut(marker);
+    marker.w = 792.0;
+    marker.h = 612.0;
+
+    let names = ["Contents", "Cover", "Building", "Installations", "Summary"];
+    for format in [Format::Xlsx, Format::Ods] {
+        let package = unzip(&renderer.export(&book, format).unwrap());
+        let workbook = package_xml(&package, if format == Format::Xlsx { "xl/workbook.xml" } else { "content.xml" });
+        assert_eq!(workbook.matches("name=\"JR_PAGE_ANCHOR_").count(), names.len(), "{format:?}");
+        for (i, name) in names.iter().enumerate() {
+            if format == Format::Xlsx {
+                assert!(workbook.contains(&format!("name=\"JR_PAGE_ANCHOR_{i}_1\">'{name}'!$A$1")));
+                let page = package_xml(&package, &format!("xl/worksheets/sheet{}.xml", i + 1));
+                // JasperReports 6.20.6 gives Installations the next part's orientation, but still A4 paper.
+                let orientation = if i >= 3 { "landscape" } else { "portrait" };
+                let paper = if i == 4 { 1 } else { 9 };
+                assert!(page.contains(&format!("<pageSetup orientation=\"{orientation}\" paperSize=\"{paper}\"/>")), "{name}");
+            } else {
+                assert!(workbook.contains(&format!(
+                    "table:name=\"JR_PAGE_ANCHOR_{i}_1\" table:base-cell-address=\"$&apos;{name}&apos;.$A$1\""
+                )));
+                let styles = package_xml(&package, "styles.xml");
+                let table = tag_by_attribute(workbook, "table:table", "table:name", name);
+                let style = tag_by_attribute(workbook, "style:style", "style:name", xml_attribute(table, "table:style-name"));
+                let master =
+                    tag_by_attribute(styles, "style:master-page", "style:name", xml_attribute(style, "style:master-page-name"));
+                let layout = xml_attribute(master, "style:page-layout-name");
+                let layout_prefix = format!("<style:page-layout style:name=\"{layout}\"><style:page-layout-properties ");
+                let props = styles.split_once(&layout_prefix).unwrap().1.split('>').next().unwrap();
+                let actual = (
+                    xml_attribute(props, "style:print-orientation"),
+                    xml_attribute(props, "fo:page-width"),
+                    xml_attribute(props, "fo:page-height"),
+                );
+                let expected = if i == 4 { ("landscape", "792pt", "612pt") } else { ("portrait", "595pt", "842pt") };
+                assert_eq!(actual, expected, "{name}");
+            }
+        }
+    }
+}
+
+#[test]
+fn report_book_spreadsheets_keep_page_links_to_later_pages() {
+    use ferroreport::print::LinkTarget;
+    let (renderer, mut book) = load("79-report-book").fill();
+    let targets = [
+        LinkTarget::Page(3),
+        LinkTarget::Page(4),
+        LinkTarget::RemotePage { file: "other.xlsx".into(), page: 4 },
+        LinkTarget::Page(7),
+    ];
+    let mut links = book.pages[0].items.iter_mut().filter_map(|item| {
+        let PrintItem::Link(link) = item else { return None };
+        link.target.is_some().then_some(link)
+    });
+    for target in targets {
+        Arc::make_mut(links.next().unwrap()).target = Some(target);
+    }
+    let xlsx = unzip(&renderer.export(&book, Format::Xlsx).unwrap());
+    let links = package_xml(&xlsx, "xl/worksheets/sheet1.xml");
+    assert!(links.contains("location=\"JR_PAGE_ANCHOR_2_1\""));
+    assert!(links.contains("location=\"&apos;Building&apos;!$A$53\""));
+    assert!(!links.contains("location=\"JR_PAGE_ANCHOR_0_7\""));
+    assert!(package_xml(&xlsx, "xl/worksheets/_rels/sheet1.xml.rels").contains("other.xlsx#JR_PAGE_ANCHOR_0_4"));
+
+    let ods = unzip(&renderer.export(&book, Format::Ods).unwrap());
+    let links = package_xml(&ods, "content.xml");
+    assert!(links.contains("xlink:href=\"#JR_PAGE_ANCHOR_2_1\""));
+    assert!(links.contains("xlink:href=\"#&apos;Building&apos;.A53\""));
+    assert!(!links.contains("xlink:href=\"#JR_PAGE_ANCHOR_0_7\""));
+    assert!(links.contains("xlink:href=\"other.xlsx#JR_PAGE_ANCHOR_0_4\""));
+}
+
 #[test]
 fn report_book_spreadsheets_preserve_unmarked_prefix_pages() {
     let (renderer, mut book) = load("79-report-book").fill();
@@ -390,11 +480,11 @@ fn report_book_spreadsheets_preserve_unmarked_prefix_pages() {
         if format == Format::Xlsx {
             let workbook = package_xml(&package, "xl/workbook.xml");
             assert!(workbook.contains(r#""JR_PAGE_ANCHOR_0_1">'ReportBook'!$A$1"#));
-            assert!(workbook.contains(r#""JR_PAGE_ANCHOR_0_2">'Installations'!$A$1"#));
+            assert!(workbook.contains(r#""JR_PAGE_ANCHOR_1_1">'Installations'!$A$1"#));
         } else {
             let workbook = package_xml(&package, "content.xml");
             assert!(workbook.contains(r#""JR_PAGE_ANCHOR_0_1" table:base-cell-address="$&apos;ReportBook&apos;.$A$1"#));
-            assert!(workbook.contains(r#""JR_PAGE_ANCHOR_0_2" table:base-cell-address="$&apos;Installations&apos;.$A$1"#));
+            assert!(workbook.contains(r#""JR_PAGE_ANCHOR_1_1" table:base-cell-address="$&apos;Installations&apos;.$A$1"#));
         }
     }
 }
