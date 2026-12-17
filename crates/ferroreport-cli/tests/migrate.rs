@@ -264,6 +264,31 @@ fn migrate_resolves_parent_resources_for_templates_in_the_working_directory() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+#[test]
+fn migrate_resolves_parent_resources_from_above_and_below_the_template_folder() {
+    let root = std::env::temp_dir().join(format!("ferroreport-migrate-relative-{}", std::process::id()));
+    let nested = root.join("sub/nested");
+    std::fs::create_dir_all(&nested).unwrap();
+    std::fs::write(root.join("common.ferro"), "styles\n  style parent_style size=14\n").unwrap();
+    std::fs::write(root.join("sub/report.ferro"), "report \"report\" page=100x100 margins=0\n  import \"common.ferro\"\n")
+        .unwrap();
+
+    for (cwd, template) in [(&root, "sub/report.ferro"), (&nested, "../report.ferro")] {
+        let output = Command::new(env!("CARGO_BIN_EXE_ferroreport"))
+            .current_dir(cwd)
+            .args(["migrate", template, "--strict"])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{template}: {}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 /// A .ferro template whose import is in a --resources folder, and one whose import is in its
 /// parent folder: written as JRXML for JasperReports from the same folders the check and
 /// ferroreport's render read, they are compared, and JasperReports is given those folders too, in

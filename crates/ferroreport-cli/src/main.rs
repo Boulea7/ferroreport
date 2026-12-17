@@ -607,7 +607,10 @@ impl Drop for RemoveDirOnDrop {
 fn migrate_resource_dirs(file: &Path, resources: &[PathBuf]) -> Vec<PathBuf> {
     let dir = file.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let mut dirs = vec![dir.to_path_buf()];
-    if let Some(parent) = dir.parent().filter(|d| !d.as_os_str().is_empty()) {
+    if dir.ends_with("..") {
+        // Removing a trailing ".." would go back down instead of up another level.
+        dirs.push(dir.join(".."));
+    } else if let Some(parent) = dir.parent().filter(|d| !d.as_os_str().is_empty()) {
         dirs.push(parent.to_path_buf());
     } else if dir == Path::new(".") {
         // The relative path "." has no lexical parent. Use the working directory
@@ -615,6 +618,9 @@ fn migrate_resource_dirs(file: &Path, resources: &[PathBuf]) -> Vec<PathBuf> {
         if let Some(parent) = std::env::current_dir().ok().and_then(|cwd| cwd.parent().map(Path::to_path_buf)) {
             dirs.push(parent);
         }
+    } else if dir.is_relative() {
+        // A single relative folder like "sub" is directly under the working directory.
+        dirs.push(PathBuf::from("."));
     }
     dirs.extend(resources.iter().cloned());
     dirs
@@ -1876,6 +1882,18 @@ mod tests {
     fn migrate_reads_resources_from_the_template_folder_its_parent_and_resources() {
         let dirs = migrate_resource_dirs(Path::new("reports/sales/q1.jrxml"), &[PathBuf::from("shared")]);
         assert_eq!(dirs, [PathBuf::from("reports/sales"), PathBuf::from("reports"), PathBuf::from("shared")]);
+    }
+
+    #[test]
+    fn migrate_searches_the_working_directory_after_a_subfolder() {
+        let dirs = migrate_resource_dirs(Path::new("sub/q1.jrxml"), &[PathBuf::from("shared")]);
+        assert_eq!(dirs, [PathBuf::from("sub"), PathBuf::from("."), PathBuf::from("shared")]);
+    }
+
+    #[test]
+    fn migrate_searches_the_grandparent_after_the_parent_folder() {
+        let dirs = migrate_resource_dirs(Path::new("../q1.jrxml"), &[PathBuf::from("shared")]);
+        assert_eq!(dirs, [PathBuf::from(".."), PathBuf::from("../.."), PathBuf::from("shared")]);
     }
 
     #[test]
