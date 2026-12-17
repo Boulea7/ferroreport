@@ -783,7 +783,7 @@ mod tests {
             let params = read("params.json").map(|t| serde_json::from_str(&t).unwrap()).unwrap_or(serde_json::json!({}));
             let records = crate::data::records_from_json(&report, &rows).unwrap();
             let params = crate::params_from_json(&report, &params).unwrap();
-            let doc = r.fill(&report, &records, params).unwrap();
+            let doc = r.fill(&report, &records, params.clone()).unwrap();
             let name = dir.file_name().unwrap().to_string_lossy().to_string();
             let page = (doc.page_width, doc.page_height, doc.landscape);
             let files = |bytes: &[u8]| crate::zip::tests::read(bytes);
@@ -791,6 +791,16 @@ mod tests {
             for numbers in [false, true] {
                 let options = crate::xlsx::XlsxOptions { detect_cell_type: numbers };
                 let kept = crate::ods::write_ods(&doc, &r.fonts, &options).unwrap();
+                if crate::fill::is_book(&report) {
+                    // Books use the document exporter because the drawing of each part
+                    // determines where its sheet starts.
+                    r = r.xlsx_options(options);
+                    let mut out = Vec::new();
+                    let mut rows = || Ok(Box::new(records.iter().cloned().map(Ok)) as crate::RowIter<'_>);
+                    r.render_rows_to(&report, &mut rows, params.clone(), crate::Format::Ods, &mut out).unwrap();
+                    assert!(files(&out) == files(&kept), "{name}: ODS book (numbers: {numbers})");
+                    continue;
+                }
                 let mut columns = crate::xlsx::XlsxColumns::new();
                 for p in &doc.pages {
                     columns.add(&p.items);

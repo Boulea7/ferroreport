@@ -581,7 +581,9 @@ impl Renderer {
             sink.finish()?;
             return Ok(stats);
         }
-        if format != Format::Xlsx && format != Format::Ods {
+        // Report books already need to collect their parts. Export the filled document so
+        // their sheet boundaries survive; ordinary reports keep the streaming path.
+        if !matches!(format, Format::Xlsx | Format::Ods) || fill::is_book(report) {
             return self.render_to(report, rows()?, params, format, out);
         }
         let mut first = xlsx::FirstPass::new();

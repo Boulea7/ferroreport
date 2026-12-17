@@ -6,6 +6,8 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 
 ## Unreleased
 
+- XLSX and ODS export report books with one named sheet per part (#238).
+
 - `migrate` also finds resources in the template's parent folder for paths like `sub/q1.jrxml` and `../q1.jrxml` (#273).
 - DOCX and ODT write each text's paragraph settings as its paragraph properties, as
   JasperReports 6.20.6's exporters do: `spacingBefore` and `spacingAfter`, the first line, left

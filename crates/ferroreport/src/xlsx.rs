@@ -1,5 +1,5 @@
 //! Excel (XLSX) export, following JasperReports' `JRXlsxExporter` with its defaults: all pages
-//! on one sheet named after the report, the page cut into a grid of cells at element edges
+//! on one sheet named after the report (or one sheet per book part), the page cut into cells at element edges
 //! (page margins kept), each text in the cells it covers (merged), with its font, colors,
 //! borders and alignment. Values are written as text, like Jasper's default; numbers can be
 //! written as numbers instead.
@@ -8,9 +8,9 @@ use crate::fonts::FontSet;
 use crate::grid::{self, Cell, CellStyle, Nature, Sides, What};
 use crate::image::{ImageData, Pixels};
 use crate::model::{BoxStyle, Color, HAlign, LineStyle, Pen, Rotation, ScaleImage, VAlign};
-use crate::print::{CellInfo, ElementInfo, PrintDocument, PrintItem, Shape};
+use crate::print::{CellInfo, ElementInfo, PrintDocument, PrintItem, PrintPage, Shape};
 use crate::rich::Script;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
 /// Options for [`write_xlsx`].
@@ -104,6 +104,9 @@ impl crate::fill::PageSink for FirstPass {
 /// styles, the merged ranges and the pictures.
 pub struct XlsxStream<W: std::io::Write> {
     zip: crate::zip::ZipStream<W>,
+    index: usize,
+    /// Book sheets share the document-wide page numbers for links.
+    page_offset: Option<usize>,
     xcuts: grid::Cuts,
     names: Vec<String>,
     height: i32,
@@ -154,6 +157,18 @@ impl<W: std::io::Write> XlsxStream<W> {
         landscape: bool,
         options: XlsxOptions,
     ) -> crate::Result<XlsxStream<W>> {
+        Self::start(workbook_zip(out, 1)?, columns, name, (page_width, page_height, landscape), options, Styles::new(), (1, None))
+    }
+
+    fn start(
+        mut zip: crate::zip::ZipStream<W>,
+        columns: XlsxColumns,
+        name: &str,
+        (page_width, page_height, landscape): (f32, f32, bool),
+        options: XlsxOptions,
+        styles: Styles,
+        (index, page_offset): (usize, Option<usize>),
+    ) -> crate::Result<Self> {
         let width = page_width.round() as i32;
         let height = page_height.round() as i32;
         let mut xcuts = columns.cuts;
@@ -184,18 +199,17 @@ impl<W: std::io::Write> XlsxStream<W> {
             }
         }
         tail.push_str("<drawing r:id=\"rIdDr1\"/></worksheet>");
-        let mut zip = crate::zip::ZipStream::new(out);
-        zip.add("[Content_Types].xml", CONTENT_TYPES.as_bytes()).map_err(io)?;
-        zip.add("_rels/.rels", ROOT_RELS.as_bytes()).map_err(io)?;
-        zip.begin("xl/worksheets/sheet1.xml").map_err(io)?;
+        zip.begin(&format!("xl/worksheets/sheet{index}.xml")).map_err(io)?;
         zip.write(sheet.as_bytes()).map_err(io)?;
         Ok(XlsxStream {
             zip,
+            index,
+            page_offset,
             names: (0..xcuts.spans()).map(column_name).collect(),
             xcuts,
             height,
             options,
-            styles: Styles::new(),
+            styles,
             pictures: Pictures { anchors: String::new(), media: Vec::new(), names: HashMap::new() },
             merges: String::new(),
             rows: String::new(),
@@ -224,6 +238,9 @@ impl<W: std::io::Write> XlsxStream<W> {
             (&mut self.styles, &mut self.pictures, &mut self.merges, &mut self.rows, &self.names, &self.options);
         rows.clear();
         let first = self.row_no;
+        if let Some(offset) = self.page_offset {
+            self.anchors.push((format!("JR_PAGE_ANCHOR_0_{}", offset + self.pages_done + 1), format!("$A${}", first + 1)));
+        }
         let mut row_no = self.row_no;
         for (ri, cells) in g.cells.iter().enumerate() {
             row_no += 1;
@@ -321,6 +338,20 @@ impl<W: std::io::Write> XlsxStream<W> {
 
     /// Ends the sheet and writes the rest of the workbook.
     pub fn finish(mut self) -> crate::Result<W> {
+        self.close_sheet()?;
+        let sheet = Worksheet { name: std::mem::take(&mut self.name), anchors: std::mem::take(&mut self.anchors) };
+        write_workbook(&mut self.zip, &self.styles, &[sheet])?;
+        self.write_sheet_parts()?;
+        self.zip.finish().map_err(io)
+    }
+
+    fn finish_sheet(mut self) -> crate::Result<(crate::zip::ZipStream<W>, Styles, Worksheet)> {
+        self.close_sheet()?;
+        self.write_sheet_parts()?;
+        Ok((self.zip, self.styles, Worksheet { name: self.name, anchors: self.anchors }))
+    }
+
+    fn close_sheet(&mut self) -> crate::Result<()> {
         let mut end = String::new();
         if self.pages_done == 0 {
             // A report without pages: JasperReports still writes one empty row the height of a
@@ -347,41 +378,18 @@ impl<W: std::io::Write> XlsxStream<W> {
         let zip = &mut self.zip;
         zip.write(end.as_bytes()).map_err(io)?;
         zip.end().map_err(io)?;
-        let name = &self.name;
-        zip.add(
-            "docProps/app.xml",
-            format!(
-                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Properties xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/extended-properties\">\n  <Application>ferroreport {}</Application>\n</Properties>\n",
-                env!("CARGO_PKG_VERSION")
-            )
-            .as_bytes(),
-        )
-        .map_err(io)?;
-        zip.add("docProps/core.xml", CORE.as_bytes()).map_err(io)?;
-        zip.add(
-            "xl/workbook.xml",
-            format!(
-                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<workbook\n xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"\n xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">\n<workbookPr filterPrivacy=\"1\" codeName=\"ThisWorkbook\"/>\n<sheets>\n  <sheet name=\"{0}\" sheetId=\"1\" r:id=\"rId1\"/>\n</sheets>\n{1}</workbook>\n",
-                escape(name),
-                if self.pages_done == 0 {
-                    String::new()
-                } else {
-                    format!(
-                        "<definedNames>\n<definedName name=\"JR_PAGE_ANCHOR_0_1\">'{}'!$A$1</definedName>\n{}</definedNames>\n",
-                        escape(&name.replace('\'', "''")),
-                        self.anchors
-                            .iter()
-                            .map(|(n, cell)| format!("<definedName name=\"{n}\">'{}'!{cell}</definedName>\n", escape(&name.replace('\'', "''"))))
-                            .collect::<String>()
-                    )
-                }
-            )
-            .as_bytes(),
-        )
-        .map_err(io)?;
-        zip.add("xl/_rels/workbook.xml.rels", WORKBOOK_RELS.as_bytes()).map_err(io)?;
-        zip.add("xl/styles.xml", self.styles.xml().as_bytes()).map_err(io)?;
-        let mut rels = SHEET_RELS.replace("</Relationships>\n", "");
+        if self.page_offset.is_none() && self.pages_done > 0 {
+            self.anchors.insert(0, ("JR_PAGE_ANCHOR_0_1".into(), "$A$1".into()));
+        }
+        Ok(())
+    }
+
+    fn write_sheet_parts(&mut self) -> crate::Result<()> {
+        let zip = &mut self.zip;
+        let index = self.index;
+        let media_prefix = if index == 1 { String::new() } else { format!("sheet{index}_") };
+        let mut rels = SHEET_RELS.replace("drawing1.xml", &format!("drawing{index}.xml"));
+        rels.truncate(rels.len() - "</Relationships>\n".len());
         for (i, target) in self.targets.iter().enumerate() {
             let _ = writeln!(
                 rels,
@@ -390,13 +398,14 @@ impl<W: std::io::Write> XlsxStream<W> {
             );
         }
         rels.push_str("</Relationships>\n");
-        zip.add("xl/worksheets/_rels/sheet1.xml.rels", rels.as_bytes()).map_err(io)?;
-        zip.add("xl/drawings/drawing1.xml", self.pictures.drawing().as_bytes()).map_err(io)?;
-        zip.add("xl/drawings/_rels/drawing1.xml.rels", self.pictures.rels().as_bytes()).map_err(io)?;
+        zip.add(&format!("xl/worksheets/_rels/sheet{index}.xml.rels"), rels.as_bytes()).map_err(io)?;
+        zip.add(&format!("xl/drawings/drawing{index}.xml"), self.pictures.drawing().as_bytes()).map_err(io)?;
+        zip.add(&format!("xl/drawings/_rels/drawing{index}.xml.rels"), self.pictures.rels(&media_prefix).as_bytes())
+            .map_err(io)?;
         for (name, bytes) in &self.pictures.media {
-            zip.add(&format!("xl/media/{name}"), bytes).map_err(io)?;
+            zip.add(&format!("xl/media/{media_prefix}{name}"), bytes).map_err(io)?;
         }
-        self.zip.finish().map_err(io)
+        Ok(())
     }
 }
 
@@ -406,8 +415,180 @@ impl<W: std::io::Write> crate::fill::PageSink for XlsxStream<W> {
     }
 }
 
+/// Worksheets and drawings use matching indexes in the workbook package.
+fn workbook_zip<W: std::io::Write>(out: W, count: usize) -> crate::Result<crate::zip::ZipStream<W>> {
+    let mut types = CONTENT_TYPES.trim_end_matches("</Types>\n").to_owned();
+    for index in 2..=count {
+        let _ = writeln!(types, "  <Override PartName=\"/xl/worksheets/sheet{index}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>");
+        let _ = writeln!(types, "  <Override PartName=\"/xl/drawings/drawing{index}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.drawing+xml\"/>");
+    }
+    types.push_str("</Types>\n");
+    let mut zip = crate::zip::ZipStream::new(out);
+    zip.add("[Content_Types].xml", types.as_bytes()).map_err(io)?;
+    zip.add("_rels/.rels", ROOT_RELS.as_bytes()).map_err(io)?;
+    Ok(zip)
+}
+
+struct Worksheet {
+    name: String,
+    anchors: Vec<(String, String)>,
+}
+
+fn write_workbook<W: std::io::Write>(
+    zip: &mut crate::zip::ZipStream<W>,
+    styles: &Styles,
+    sheets: &[Worksheet],
+) -> crate::Result<()> {
+    let mut tabs = String::new();
+    let mut defined_names = String::new();
+    let mut names = HashSet::new();
+    let mut rels = WORKBOOK_RELS.trim_end_matches("</Relationships>\n").to_owned();
+    for (i, sheet) in sheets.iter().enumerate() {
+        let index = i + 1;
+        let _ = writeln!(tabs, "  <sheet name=\"{}\" sheetId=\"{index}\" r:id=\"rId{index}\"/>", escape(&sheet.name));
+        if index > 1 {
+            let _ = writeln!(rels, " <Relationship Id=\"rId{index}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet{index}.xml\"/>");
+        }
+        let quoted = escape(&sheet.name.replace('\'', "''"));
+        for (name, cell) in &sheet.anchors {
+            // A workbook-global name points to the first occurrence in document order.
+            if sheets.len() == 1 || names.insert(name.to_ascii_lowercase()) {
+                let _ = writeln!(defined_names, "<definedName name=\"{name}\">'{quoted}'!{cell}</definedName>");
+            }
+        }
+    }
+    rels.push_str("</Relationships>\n");
+    if !defined_names.is_empty() {
+        defined_names = format!("<definedNames>\n{defined_names}</definedNames>\n");
+    }
+    zip.add(
+        "docProps/app.xml",
+        format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Properties xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/extended-properties\">\n  <Application>ferroreport {}</Application>\n</Properties>\n",
+            env!("CARGO_PKG_VERSION")
+        )
+        .as_bytes(),
+    )
+    .map_err(io)?;
+    zip.add("docProps/core.xml", CORE.as_bytes()).map_err(io)?;
+    zip.add(
+        "xl/workbook.xml",
+        format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<workbook\n xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"\n xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">\n<workbookPr filterPrivacy=\"1\" codeName=\"ThisWorkbook\"/>\n<sheets>\n{tabs}</sheets>\n{defined_names}</workbook>\n"
+        )
+        .as_bytes(),
+    )
+    .map_err(io)?;
+    zip.add("xl/_rels/workbook.xml.rels", rels.as_bytes()).map_err(io)?;
+    zip.add("xl/styles.xml", styles.xml().as_bytes()).map_err(io)
+}
+
+/// A part starts at its named first page and continues up to the next part.
+pub(crate) struct SheetPart<'a> {
+    pub name: String,
+    pub pages: &'a [PrintPage],
+    pub offset: usize,
+    pub format: (f32, f32, bool),
+}
+
+impl SheetPart<'_> {
+    pub(crate) fn columns(&self) -> XlsxColumns {
+        let mut columns = XlsxColumns::new();
+        for page in self.pages {
+            columns.add(&page.items);
+        }
+        columns
+    }
+}
+
+pub(crate) fn book_sheets(doc: &PrintDocument) -> Vec<SheetPart<'_>> {
+    let mut starts: Vec<_> = doc.pages.iter().enumerate().filter_map(|(i, page)| Some((i, page.part_name()?))).collect();
+    if starts.first().is_some_and(|&(offset, _)| offset > 0) {
+        // A caller can prepend pages or slice a filled document in the middle of a part.
+        starts.insert(0, (0, doc.name.as_str()));
+    }
+    let mut used = HashSet::new();
+    starts
+        .iter()
+        .enumerate()
+        .map(|(index, &(offset, name))| {
+            let last = starts.get(index + 1).map_or(doc.pages.len(), |(i, _)| *i);
+            let pages = &doc.pages[offset..last];
+            let format = pages[0].size().map(|(w, h)| (w, h, w > h)).unwrap_or((doc.page_width, doc.page_height, doc.landscape));
+            SheetPart { name: unique_book_sheet_name(name, &mut used), pages, offset, format }
+        })
+        .collect()
+}
+
+fn unique_book_sheet_name(name: &str, used: &mut HashSet<String>) -> String {
+    // Normalize before comparing names. XML folds literal line breaks and tabs
+    // in an attribute to spaces, and cannot represent most control characters.
+    let normalized: String = name
+        .replace("\r\n", "\n")
+        .chars()
+        .filter_map(|c| match c {
+            '\t' | '\n' | '\r' => Some(' '),
+            '[' | ']' | ':' | '*' | '?' | '/' | '\\' => Some('_'),
+            '\u{fffe}' | '\u{ffff}' => None,
+            c if c.is_control() => None,
+            c => Some(c),
+        })
+        .collect();
+    let stem = normalized.trim_matches(|c: char| c.is_whitespace() || c == '\'');
+    let base = clip_book_sheet_name(stem, 31);
+    let base = if base.is_empty() { "Sheet1" } else { base };
+    let mut name = base.to_owned();
+    for n in 2.. {
+        if used.insert(name.to_lowercase()) {
+            break;
+        }
+        let suffix = format!(" ({n})");
+        let stem = clip_book_sheet_name(base, 31 - suffix.len());
+        name = format!("{stem}{suffix}");
+    }
+    name
+}
+
+/// Clip at a UTF-16 boundary and trim apostrophes exposed by clipping.
+fn clip_book_sheet_name(name: &str, max_units: usize) -> &str {
+    let mut units = 0;
+    let end = name
+        .char_indices()
+        .find_map(|(i, c)| {
+            units += c.len_utf16();
+            (units > max_units).then_some(i)
+        })
+        .unwrap_or(name.len());
+    name[..end].trim_end_matches(|c: char| c.is_whitespace() || c == '\'')
+}
+
 /// Exports a filled document to an XLSX workbook.
 pub fn write_xlsx(doc: &PrintDocument, fonts: &FontSet, options: &XlsxOptions) -> crate::Result<Vec<u8>> {
+    let sheets = book_sheets(doc);
+    if !sheets.is_empty() {
+        let mut zip = workbook_zip(Vec::new(), sheets.len())?;
+        let mut styles = Styles::new();
+        let mut written = Vec::with_capacity(sheets.len());
+        for (index, part) in sheets.into_iter().enumerate() {
+            let mut sheet = XlsxStream::start(
+                zip,
+                part.columns(),
+                &part.name,
+                part.format,
+                options.clone(),
+                styles,
+                (index + 1, Some(part.offset)),
+            )?;
+            for page in part.pages {
+                sheet.add(&page.items, fonts)?;
+            }
+            let info;
+            (zip, styles, info) = sheet.finish_sheet()?;
+            written.push(info);
+        }
+        write_workbook(&mut zip, &styles, &written)?;
+        return zip.finish().map_err(io);
+    }
     let mut columns = XlsxColumns::new();
     for page in &doc.pages {
         columns.add(&page.items);
@@ -984,12 +1165,12 @@ impl Pictures {
         )
     }
 
-    fn rels(&self) -> String {
+    fn rels(&self, prefix: &str) -> String {
         let mut s = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\n");
         for (name, _) in &self.media {
             let _ = writeln!(
                 s,
-                " <Relationship Id=\"{name}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"../media/{name}\"/>"
+                " <Relationship Id=\"{name}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"../media/{prefix}{name}\"/>"
             );
         }
         s.push_str("</Relationships>\n");

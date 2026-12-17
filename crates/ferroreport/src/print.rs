@@ -244,7 +244,9 @@ pub struct PrintPage {
 /// The `anchor` of a [`PrintItem::Link`] that is no link but the size of its page, for a page
 /// that is not the size of its document (a part of a report book whose report has pages of
 /// another size or orientation): the link's `w` and `h` are the page's width and height. It
-/// is the first item of its page. PDF gives the page that size; other exporters skip it.
+/// is the first item of its page. PDF gives the page that size; spreadsheet exporters also
+/// read the optional part name from its tooltip on the first page of a report-book part.
+/// A part marker without a page-size override has both dimensions zero.
 pub const PAGE_SIZE: &str = "\u{0}PageSize";
 
 impl PrintPage {
@@ -252,12 +254,21 @@ impl PrintPage {
     pub fn size(&self) -> Option<(f32, f32)> {
         page_size(&self.items)
     }
+
+    pub(crate) fn part_name(&self) -> Option<&str> {
+        match self.items.first() {
+            Some(PrintItem::Link(info)) if is_page_size(info) => info.tooltip.as_deref(),
+            _ => None,
+        }
+    }
 }
 
 /// The size [`PAGE_SIZE`] gives the page of these items, if any.
 pub(crate) fn page_size(items: &[PrintItem]) -> Option<(f32, f32)> {
     match items.first() {
-        Some(PrintItem::Link(info)) if is_page_size(info) => Some((info.w, info.h)),
+        Some(PrintItem::Link(info)) if is_page_size(info) && (info.w != 0.0 || info.h != 0.0 || info.tooltip.is_none()) => {
+            Some((info.w, info.h))
+        }
         _ => None,
     }
 }
@@ -300,14 +311,15 @@ pub(crate) fn set_text_paragraph(item: &mut PrintItem, p: &Arc<crate::paragraph:
 }
 
 /// The item that gives its page the size `w` by `h` ([`PAGE_SIZE`]).
-pub(crate) fn page_size_item(w: f32, h: f32) -> PrintItem {
+pub(crate) fn page_size_item(size: Option<(f32, f32)>, part_name: Option<String>) -> PrintItem {
+    let (w, h) = size.unwrap_or_default();
     PrintItem::Link(Arc::new(LinkInfo {
         x: 0.0,
         y: 0.0,
         w,
         h,
         target: None,
-        tooltip: None,
+        tooltip: part_name,
         anchor: Some(PAGE_SIZE.to_string()),
         bookmark: 0,
     }))

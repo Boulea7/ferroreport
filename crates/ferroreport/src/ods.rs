@@ -19,7 +19,7 @@ use crate::model::{Color, HAlign, Rotation, VAlign};
 use crate::odf::{self, pt, Pictures, Styles};
 use crate::print::{CellInfo, PrintDocument, PrintItem, Shape};
 use crate::xlsx::{escape, Border, XlsxColumns, XlsxOptions, MAX_COLUMNS, MAX_ROWS, NATURE};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
 pub(crate) const MIMETYPE: &str = "application/vnd.oasis.opendocument.spreadsheet";
@@ -40,6 +40,7 @@ pub struct OdsStream<W: std::io::Write> {
     pictures: Pictures,
     row_no: usize,
     pages_done: usize,
+    page_offset: usize,
     name: String,
     /// Named ranges: name and the cell (row, column, from 0).
     anchors: Vec<(String, usize, usize)>,
@@ -144,6 +145,7 @@ impl<W: std::io::Write> OdsStream<W> {
             pictures,
             row_no: 0,
             pages_done: 0,
+            page_offset: 0,
             name: crate::xlsx::sheet_name(name),
             anchors: Vec::new(),
             frames: 0,
@@ -175,7 +177,7 @@ impl<W: std::io::Write> OdsStream<W> {
             let row = self.row_no + g.rows.index(link.y.round() as i32).min(g.rows.spans().saturating_sub(1));
             self.anchors.push((name, row, col));
         }
-        self.anchors.push((format!("JR_PAGE_ANCHOR_0_{}", self.pages_done + 1), self.row_no, 0));
+        self.anchors.push((format!("JR_PAGE_ANCHOR_0_{}", self.page_offset + self.pages_done + 1), self.row_no, 0));
         // The style of each element's corner cell, for the cells it covers.
         let mut corner: HashMap<(usize, usize), String> = HashMap::new();
         let mut row = Vec::new();
@@ -308,8 +310,21 @@ impl<W: std::io::Write> OdsStream<W> {
 
     /// `content.xml` from its styles to the first column.
     fn body_start(&self, ta: &str) -> String {
-        let sheet = escape(&self.name);
-        format!("<office:body>\n<office:spreadsheet>\n<table:table table:name=\"{sheet}\" table:style-name=\"{ta}\">\n")
+        format!("{BODY_START}{}", table_start(&self.name, ta))
+    }
+
+    fn named_ranges(name: &str, anchors: &[(String, usize, usize)]) -> String {
+        let mut ranges = String::new();
+        let quoted = escape(&name.replace('\'', "''"));
+        for (name, row, col) in anchors {
+            let cell = format!("$&apos;{quoted}&apos;.${}${}", crate::xlsx::column_name(*col), row + 1);
+            let _ = writeln!(
+                ranges,
+                "<table:named-range table:name=\"{}\" table:base-cell-address=\"{cell}\" table:cell-range-address=\"{cell}\"/>",
+                escape(name)
+            );
+        }
+        ranges
     }
 
     /// The styles of a sheet that was only measured, and the output it was given.
@@ -324,20 +339,8 @@ impl<W: std::io::Write> OdsStream<W> {
         let ta = self.close()?;
         let body_start = self.body_start(&ta);
         let mut end = String::from("</table:table>\n");
-        if self.pages_done > 0 && !self.anchors.is_empty() {
-            end.push_str("<table:named-expressions>\n");
-            let quoted = escape(&self.name.replace('\'', "''"));
-            for (name, row, col) in &self.anchors {
-                let cell = format!("$&apos;{quoted}&apos;.${}${}", crate::xlsx::column_name(*col), row + 1);
-                let _ = writeln!(
-                    end,
-                    "<table:named-range table:name=\"{}\" table:base-cell-address=\"{cell}\" table:cell-range-address=\"{cell}\"/>",
-                    escape(name)
-                );
-            }
-            end.push_str("</table:named-expressions>\n");
-        }
-        end.push_str("</office:spreadsheet>\n</office:body>\n</office:document-content>\n");
+        end.push_str(&named_expressions(Self::named_ranges(&self.name, &self.anchors)));
+        end.push_str(BODY_END);
         let styles = odf::styles_xml(self.page_width, self.page_height, self.landscape, "", &self.styles);
         self.content.finish(MIMETYPE, &self.styles, &body_start, &end, &styles, &self.name, &self.pictures)
     }
@@ -349,8 +352,60 @@ impl<W: std::io::Write> crate::fill::PageSink for OdsStream<W> {
     }
 }
 
+const BODY_START: &str = "<office:body>\n<office:spreadsheet>\n";
+const BODY_END: &str = "</office:spreadsheet>\n</office:body>\n</office:document-content>\n";
+
+fn table_start(name: &str, style: &str) -> String {
+    format!("<table:table table:name=\"{}\" table:style-name=\"{style}\">\n", escape(name))
+}
+
+fn named_expressions(ranges: String) -> String {
+    if ranges.is_empty() {
+        ranges
+    } else {
+        format!("<table:named-expressions>\n{ranges}</table:named-expressions>\n")
+    }
+}
+
+fn write_book(
+    doc: &PrintDocument,
+    fonts: &FontSet,
+    options: &XlsxOptions,
+    parts: Vec<crate::xlsx::SheetPart<'_>>,
+) -> crate::Result<Vec<u8>> {
+    let mut content = odf::Content::kept(Vec::new());
+    let mut styles = Styles::default();
+    let mut pictures = Pictures::default();
+    let mut frames = 0;
+    let mut ranges = String::new();
+    let mut anchor_names = HashSet::new();
+    let ta = table_style(&mut styles);
+    for part in parts {
+        let mut sheet = OdsStream::start(content, part.columns(), &part.name, part.format, options.clone(), styles, pictures)?;
+        sheet.page_offset = part.offset;
+        sheet.frames = frames;
+        sheet.content.push(&mut table_start(&sheet.name, &ta))?;
+        sheet.content.push(&mut sheet.piece)?;
+        for page in part.pages {
+            sheet.add(&page.items, fonts)?;
+        }
+        sheet.close()?;
+        sheet.content.push(&mut "</table:table>\n".to_owned())?;
+        sheet.anchors.retain(|(name, ..)| anchor_names.insert(name.clone()));
+        ranges.push_str(&OdsStream::<Vec<u8>>::named_ranges(&sheet.name, &sheet.anchors));
+        (content, styles, pictures, frames) = (sheet.content, sheet.styles, sheet.pictures, sheet.frames);
+    }
+    let end = format!("{}{BODY_END}", named_expressions(ranges));
+    let print_styles = odf::styles_xml(doc.page_width, doc.page_height, doc.landscape, "", &styles);
+    content.finish(MIMETYPE, &styles, BODY_START, &end, &print_styles, &doc.name, &pictures)
+}
+
 /// Exports a filled document to an OpenDocument spreadsheet.
 pub fn write_ods(doc: &PrintDocument, fonts: &FontSet, options: &XlsxOptions) -> crate::Result<Vec<u8>> {
+    let parts = crate::xlsx::book_sheets(doc);
+    if !parts.is_empty() {
+        return write_book(doc, fonts, options, parts);
+    }
     let mut columns = XlsxColumns::new();
     for page in &doc.pages {
         columns.add(&page.items);

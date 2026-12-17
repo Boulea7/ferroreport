@@ -22,6 +22,7 @@ use std::sync::Arc;
 
 #[path = "book.rs"]
 mod book;
+pub(crate) use book::is_book;
 
 // ---------------------------------------------------------------------------------------------
 // Variables
