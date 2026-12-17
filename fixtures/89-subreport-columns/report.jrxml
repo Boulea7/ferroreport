@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<jasperReport xmlns="http://jasperreports.sourceforge.net/jasperreports" name="subreport-columns" pageWidth="420" pageHeight="360" columnWidth="380" leftMargin="20" rightMargin="20" topMargin="20" bottomMargin="20">
+	<style name="Base" isDefault="true" fontName="DejaVu Sans" fontSize="8"/>
+	<field name="title" class="java.lang.String"/>
+	<field name="items" class="java.util.List"/>
+	<field name="few" class="java.util.List"/>
+	<field name="groups" class="java.util.List"/>
+	<pageHeader><band height="16">
+		<textField><reportElement x="0" y="0" width="380" height="14"/><textElement><font isBold="true"/></textElement><textFieldExpression><![CDATA[$F{title}]]></textFieldExpression></textField>
+	</band></pageHeader>
+	<detail>
+		<band height="40">
+			<staticText><reportElement x="0" y="0" width="380" height="14"/><textElement><font isBold="true"/></textElement><text><![CDATA[Two columns, a few rows]]></text></staticText>
+			<subreport><reportElement x="0" y="16" width="380" height="20"/>
+				<dataSourceExpression><![CDATA[new net.sf.jasperreports.engine.data.JRMapCollectionDataSource($F{few})]]></dataSourceExpression>
+				<subreportExpression><![CDATA["columns.jasper"]]></subreportExpression>
+			</subreport>
+		</band>
+		<band height="40">
+			<staticText><reportElement x="0" y="0" width="380" height="14"/><textElement><font isBold="true"/></textElement><text><![CDATA[Two columns over pages]]></text></staticText>
+			<subreport><reportElement x="0" y="16" width="380" height="20"/>
+				<dataSourceExpression><![CDATA[new net.sf.jasperreports.engine.data.JRMapCollectionDataSource($F{items})]]></dataSourceExpression>
+				<subreportExpression><![CDATA["columns.jasper"]]></subreportExpression>
+			</subreport>
+		</band>
+		<band height="40">
+			<staticText><reportElement x="0" y="0" width="380" height="14"/><textElement><font isBold="true"/></textElement><text><![CDATA[Three columns, floating column footer]]></text></staticText>
+			<subreport><reportElement x="0" y="16" width="380" height="20"/>
+				<dataSourceExpression><![CDATA[new net.sf.jasperreports.engine.data.JRMapCollectionDataSource($F{items})]]></dataSourceExpression>
+				<subreportExpression><![CDATA["three.jasper"]]></subreportExpression>
+			</subreport>
+		</band>
+		<band height="56">
+			<staticText><reportElement x="0" y="0" width="380" height="14"/><textElement><font isBold="true"/></textElement><text><![CDATA[Two columns with groups and stretching rows, a line under it]]></text></staticText>
+			<subreport><reportElement x="0" y="16" width="380" height="20"/>
+				<dataSourceExpression><![CDATA[new net.sf.jasperreports.engine.data.JRMapCollectionDataSource($F{groups})]]></dataSourceExpression>
+				<subreportExpression><![CDATA["grouped.jasper"]]></subreportExpression>
+			</subreport>
+			<staticText><reportElement positionType="Float" x="0" y="40" width="380" height="14"/><textElement><font isItalic="true"/></textElement><text><![CDATA[Below the subreport]]></text></staticText>
+		</band>
+	</detail>
+	<pageFooter><band height="16">
+		<textField><reportElement x="0" y="2" width="380" height="14"/><textElement textAlignment="Right"/><textFieldExpression><![CDATA["Page " + $V{PAGE_NUMBER}]]></textFieldExpression></textField>
+	</band></pageFooter>
+</jasperReport>

@@ -11,6 +11,7 @@ use crate::grid::{self, Cell, CellStyle, Nature, Node, What};
 use crate::image::{ImageData, Pixels};
 use crate::model::{Color, HAlign, LineStyle, Pen, Rotation, VAlign};
 use crate::ooxml::Media;
+use crate::paragraph::{TabAlign, TextParagraph};
 use crate::print::{CellInfo, PrintItem, Shape};
 use crate::xlsx::escape;
 use crate::zip::ZipStream;
@@ -197,7 +198,7 @@ impl<W: std::io::Write> DocxStream<W> {
                 let link = self.links.get(&(node.x, node.y)).cloned();
                 let mark = link.as_ref().and_then(|l| l.anchor.as_deref()).map(|a| self.bookmark(&crate::xlsx::excel_name(a)));
                 let field = link.as_ref().and_then(|l| l.target.as_ref()).map(|target| hyperlink_field(target, l_tooltip(&link)));
-                text_paragraphs(out, t, mark.as_deref(), field.as_deref());
+                text_paragraphs(out, t, node.paragraph, mark.as_deref(), field.as_deref());
             }
             What::Shape(e, _, drawn) => {
                 let mut style = style.clone();
@@ -432,7 +433,71 @@ fn hyperlink_field(target: &crate::print::LinkTarget, tooltip: Option<&str>) -> 
     code
 }
 
-fn text_paragraphs(out: &mut String, t: &CellInfo, bookmark: Option<&str>, field: Option<&str>) {
+/// The paragraph properties JasperReports' DOCX exporter writes for a text's paragraph settings
+/// and line spacing (`DocxParagraphHelper`): tab stops, line spacing with the space before and
+/// after, and indents, in twentieths of a point cut to whole ones (`LengthUtil.twip`). They are
+/// written in the order the schema wants them, and a negative first line indent as a hanging
+/// one (JasperReports writes `w:firstLine="-200"`, which Word reads the same). `rtl`: the
+/// paragraph is right to left (`w:bidi`, which goes between them).
+fn paragraph_props(out: &mut String, p: Option<&TextParagraph>, rtl: bool) {
+    use crate::model::LineSpacing;
+    let Some(p) = p else {
+        if rtl {
+            out.push_str("<w:bidi/>");
+        }
+        return;
+    };
+    let para = &p.paragraph;
+    let twip = |v: f32| (v * 20.0) as i32;
+    if !para.tab_stops.is_empty() {
+        out.push_str("<w:tabs>");
+        for stop in &para.tab_stops {
+            let val = match stop.align {
+                TabAlign::Left => "left",
+                TabAlign::Center => "center",
+                TabAlign::Right => "right",
+            };
+            let _ = write!(out, "<w:tab w:val=\"{val}\" w:pos=\"{}\"/>", twip(stop.position as f32));
+        }
+        out.push_str("</w:tabs>");
+    }
+    if rtl {
+        out.push_str("<w:bidi/>");
+    }
+    let (rule, line) = match p.line_spacing {
+        LineSpacing::Single => ("auto", 240),
+        LineSpacing::OneAndHalf => ("auto", 360),
+        LineSpacing::Double => ("auto", 480),
+        LineSpacing::Proportional(k) => ("auto", (k * 240.0) as i32),
+        LineSpacing::AtLeast(size) => ("atLeast", twip(size)),
+        LineSpacing::Fixed(size) => ("exact", twip(size)),
+    };
+    if p.line_spacing != LineSpacing::Single || para.spacing_before != 0 || para.spacing_after != 0 {
+        let _ = write!(
+            out,
+            "<w:spacing w:before=\"{}\" w:after=\"{}\" w:line=\"{line}\" w:lineRule=\"{rule}\"/>",
+            twip(para.spacing_before.max(0) as f32),
+            twip(para.spacing_after.max(0) as f32)
+        );
+    }
+    if para.first_line_indent != 0 || para.left_indent != 0 || para.right_indent != 0 {
+        out.push_str("<w:ind");
+        if para.left_indent != 0 {
+            let _ = write!(out, " w:left=\"{}\"", twip(para.left_indent as f32));
+        }
+        if para.right_indent != 0 {
+            let _ = write!(out, " w:right=\"{}\"", twip(para.right_indent as f32));
+        }
+        if para.first_line_indent > 0 {
+            let _ = write!(out, " w:firstLine=\"{}\"", twip(para.first_line_indent as f32));
+        } else if para.first_line_indent < 0 {
+            let _ = write!(out, " w:hanging=\"{}\"", twip(-para.first_line_indent as f32));
+        }
+        out.push_str("/>");
+    }
+}
+
+fn text_paragraphs(out: &mut String, t: &CellInfo, para: Option<&TextParagraph>, bookmark: Option<&str>, field: Option<&str>) {
     // A right-to-left paragraph: Word reads left and right in it from its start, the right.
     let rtl = crate::shape::is_rtl(&t.text);
     let jc = match (t.halign, rtl) {
@@ -443,9 +508,7 @@ fn text_paragraphs(out: &mut String, t: &CellInfo, bookmark: Option<&str>, field
         _ => None,
     };
     out.push_str("<w:p><w:pPr><w:pStyle w:val=\"Base\"/>");
-    if rtl {
-        out.push_str("<w:bidi/>");
-    }
+    paragraph_props(out, para, rtl);
     if let Some(jc) = jc {
         let _ = write!(out, "<w:jc w:val=\"{jc}\"/>");
     }
@@ -509,7 +572,7 @@ const DOCUMENT_HEAD: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone
 
 const STYLES: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:styles xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">\n <w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"DejaVu Sans\" w:hAnsi=\"DejaVu Sans\" w:eastAsia=\"DejaVu Sans\" w:cs=\"DejaVu Sans\"/><w:sz w:val=\"20\"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:before=\"0\" w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults>\n <w:style w:type=\"paragraph\" w:styleId=\"Base\" w:default=\"1\"><w:name w:val=\"Base\"/><w:qFormat/></w:style>\n <w:style w:type=\"paragraph\" w:styleId=\"EMPTY_CELL_STYLE\"><w:name w:val=\"EMPTY_CELL_STYLE\"/><w:basedOn w:val=\"Base\"/><w:rPr><w:sz w:val=\"1\"/></w:rPr></w:style>\n</w:styles>\n";
 
-const SETTINGS: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:settings xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:zoom w:percent=\"100\"/><w:defaultTabStop w:val=\"720\"/><w:compat/></w:settings>\n";
+const SETTINGS: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:settings xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:zoom w:percent=\"100\"/><w:defaultTabStop w:val=\"800\"/><w:compat/></w:settings>\n";
 
 const CONTENT_TYPES: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Default Extension=\"png\" ContentType=\"image/png\"/><Default Extension=\"jpg\" ContentType=\"image/jpeg\"/><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/><Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/><Override PartName=\"/word/settings.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml\"/><Override PartName=\"/docProps/core.xml\" ContentType=\"application/vnd.openxmlformats-package.core-properties+xml\"/><Override PartName=\"/docProps/app.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.extended-properties+xml\"/></Types>\n";
 
@@ -543,5 +606,129 @@ mod tests {
         assert_eq!(tables, pages);
         // The total of "Page 1 of 5", known only at the end, is in the text.
         assert!(xml.contains(&format!("> {pages}</w:t>")), "late page totals are in the text");
+    }
+
+    /// Renders a template (with the rows of a fixture's data file, if any) to a Word document
+    /// and returns its `document.xml` and `settings.xml`.
+    fn render(template: &str, rows: serde_json::Value) -> (String, String) {
+        let mut renderer = crate::Renderer::new();
+        let report = renderer.parse(template).unwrap();
+        let docx = renderer.render_report_json(&report, &rows, &serde_json::json!({}), crate::Format::Docx).unwrap();
+        let files = crate::zip::tests::read(&docx);
+        let part = |name: &str| String::from_utf8(files.iter().find(|(n, _)| n == name).unwrap().1.clone()).unwrap();
+        (part("word/document.xml"), part("word/settings.xml"))
+    }
+
+    fn fixture(name: &str) -> (String, String) {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures").join(name);
+        let template = std::fs::read_to_string(dir.join("report.jrxml")).unwrap();
+        let rows =
+            std::fs::read_to_string(dir.join("data.json")).map_or(serde_json::json!([]), |t| serde_json::from_str(&t).unwrap());
+        render(&template, rows)
+    }
+
+    /// The paragraph properties of the paragraph whose text starts with `text`.
+    fn props<'a>(xml: &'a str, text: &str) -> &'a str {
+        let at = xml.find(&format!("<w:t xml:space=\"preserve\">{text}")).unwrap_or_else(|| panic!("{text}"));
+        let start = xml[..at].rfind("<w:pPr>").unwrap();
+        let end = start + xml[start..].find("</w:pPr>").unwrap();
+        &xml[start + "<w:pPr>".len()..end]
+    }
+
+    /// Spacing before and after, line spacing, indents and tab stops, as JasperReports 6.20.6
+    /// writes them for fixture 82 (unzipped and compared element by element): from the element,
+    /// a style, a style it inherits from, a conditional style and style properties.
+    #[test]
+    fn writes_paragraph_spacing_like_jasperreports() {
+        let (xml, settings) = fixture("82-paragraph-spacing");
+        let spacing = |before: i32, after: i32, line: i32, rule: &str| {
+            format!("<w:spacing w:before=\"{before}\" w:after=\"{after}\" w:line=\"{line}\" w:lineRule=\"{rule}\"/>")
+        };
+        assert_eq!(props(&xml, "Top and left"), format!("<w:pStyle w:val=\"Base\"/>{}", spacing(240, 160, 240, "auto")));
+        assert_eq!(
+            props(&xml, "Middle and centered"),
+            format!("<w:pStyle w:val=\"Base\"/>{}<w:jc w:val=\"center\"/>", spacing(240, 160, 240, "auto"))
+        );
+        assert!(props(&xml, "Justified with one and a half").contains(&spacing(200, 200, 360, "auto")));
+        assert!(props(&xml, "Fixed spacing of 14 points").contains(&spacing(120, 0, 280, "exact")));
+        assert!(props(&xml, "From the style Spaced").contains(&spacing(200, 120, 312, "auto")));
+        assert!(props(&xml, "MoreSpaced inherits").contains(&spacing(400, 120, 240, "auto")));
+        assert!(props(&xml, "HTML paragraphs").contains(&spacing(140, 400, 240, "auto")));
+        assert!(props(&xml, "A fixed style property").contains(&spacing(320, 600, 240, "auto")));
+        assert_eq!(
+            props(&xml, "Tab stops and indents"),
+            format!(
+                "<w:pStyle w:val=\"Base\"/><w:tabs><w:tab w:val=\"right\" w:pos=\"1800\"/></w:tabs>{}<w:ind w:left=\"100\" w:firstLine=\"300\"/>",
+                spacing(220, 0, 240, "auto")
+            )
+        );
+        // A conditional style that gives even rows space before; style properties from an
+        // expression, none in the third row.
+        assert_eq!(props(&xml, "Anchors: a conditional"), "<w:pStyle w:val=\"Base\"/>");
+        assert!(props(&xml, "Bolts: a conditional").contains(&spacing(240, 0, 240, "auto")));
+        assert!(props(&xml, "One line.").contains(&spacing(80, 500, 240, "auto")));
+        assert_eq!(props(&xml, "A note long enough"), "<w:pStyle w:val=\"Base\"/>");
+        assert!(settings.contains("<w:defaultTabStop w:val=\"800\"/>"), "JasperReports' tab stops every 40 points");
+    }
+
+    /// Every kind of line spacing, a negative first line indent, a right indent and centered
+    /// tab stops, compared with what JasperReports 6.20.6 writes for the same template.
+    #[test]
+    fn writes_every_line_spacing_like_jasperreports() {
+        let text = |x: i32, y: i32, paragraph: &str, text: &str| {
+            format!(
+                "<staticText><reportElement x=\"{x}\" y=\"{y}\" width=\"170\" height=\"80\"/><textElement>{paragraph}</textElement><text><![CDATA[{text}]]></text></staticText>"
+            )
+        };
+        let template = format!(
+            r#"<jasperReport xmlns="http://jasperreports.sourceforge.net/jasperreports" name="spacing-kinds" whenNoDataType="AllSectionsNoDetail" pageWidth="595" pageHeight="842" columnWidth="555" leftMargin="20" rightMargin="20" topMargin="20" bottomMargin="20">
+<style name="Base" isDefault="true" fontName="DejaVu Sans" fontSize="10"/><title><band height="200">{}{}{}{}{}{}</band></title></jasperReport>"#,
+            text(0, 0, r#"<paragraph lineSpacing="Double" spacingAfter="3"/>"#, "Double spacing.\nSecond line."),
+            text(
+                190,
+                0,
+                r#"<paragraph lineSpacing="AtLeast" lineSpacingSize="16.5" rightIndent="12" leftIndent="7"/>"#,
+                "At least 16.5.\nSecond line."
+            ),
+            text(
+                380,
+                0,
+                r#"<paragraph lineSpacing="Proportional" lineSpacingSize="1.15" firstLineIndent="-10" leftIndent="20" tabStopWidth="25"><tabStop position="33" alignment="Center"/><tabStop position="75" alignment="Left"/></paragraph>"#,
+                "Proportional 1.15\ttab\nSecond\tline."
+            ),
+            text(
+                0,
+                100,
+                r#"<paragraph lineSpacing="Fixed" lineSpacingSize="12.3" spacingBefore="2"/>"#,
+                "Fixed 12.3.\nSecond line."
+            ),
+            text(190, 100, r#"<paragraph lineSpacing="1_1_2"/>"#, "One and a half only.\nSecond line."),
+            text(380, 100, "", "No settings.\nSecond line."),
+        );
+        let (xml, _) = render(&template, serde_json::json!([]));
+        let base = "<w:pStyle w:val=\"Base\"/>";
+        assert_eq!(
+            props(&xml, "Double spacing."),
+            format!("{base}<w:spacing w:before=\"0\" w:after=\"60\" w:line=\"480\" w:lineRule=\"auto\"/>")
+        );
+        assert_eq!(
+            props(&xml, "At least 16.5."),
+            format!("{base}<w:spacing w:before=\"0\" w:after=\"0\" w:line=\"330\" w:lineRule=\"atLeast\"/><w:ind w:left=\"140\" w:right=\"240\"/>")
+        );
+        // JasperReports writes the negative first line indent as w:firstLine="-200"; Word wants
+        // a hanging indent for it, which reads the same.
+        assert_eq!(
+            props(&xml, "Proportional 1.15"),
+            format!("{base}<w:tabs><w:tab w:val=\"center\" w:pos=\"660\"/><w:tab w:val=\"left\" w:pos=\"1500\"/></w:tabs><w:spacing w:before=\"0\" w:after=\"0\" w:line=\"276\" w:lineRule=\"auto\"/><w:ind w:left=\"400\" w:hanging=\"200\"/>")
+        );
+        assert_eq!(
+            props(&xml, "Fixed 12.3."),
+            format!("{base}<w:spacing w:before=\"40\" w:after=\"0\" w:line=\"246\" w:lineRule=\"exact\"/>")
+        );
+        assert_eq!(
+            props(&xml, "One and a half only."),
+            format!("{base}<w:spacing w:before=\"0\" w:after=\"0\" w:line=\"360\" w:lineRule=\"auto\"/>")
+        );
+        assert_eq!(props(&xml, "No settings."), base);
     }
 }

@@ -10,7 +10,7 @@ import java.util.*;
 /**
  * Reference renderer: compiles a JRXML with JasperReports, fills it with rows from a JSON
  * array (field values converted to each field's declared class) and exports a PDF.
- * Usage: Oracle <report.jrxml> <data.json|-> <out.pdf|out.xlsx|out.docx|out.pptx|out.ods|out.odt|out.csv|out.jrpxml> [params.json]
+ * Usage: Oracle <report.jrxml> <data.json|-> <out.pdf|out.xlsx|out.docx|out.pptx|out.ods|out.odt|out.rtf|out.csv|out.jrpxml> [params.json]
  */
 public class Oracle {
     public static void main(String[] args) throws Exception {
@@ -31,10 +31,17 @@ public class Oracle {
         if (report.getFields() != null) for (JRField f : report.getFields()) types.put(f.getName(), f.getValueClass());
         // A REPORT_TIME_ZONE in the parameters is the machine's zone too, as ferroreport reads
         // the dates of the rows: on the report's clock.
-        if (args.length > 3) {
-            JsonNode zone = mapper.readTree(new File(args[3])).get(JRParameter.REPORT_TIME_ZONE);
-            if (zone != null && zone.isTextual()) {
-                ZONE = TimeZone.getTimeZone(zone.asText());
+        JsonNode given = args.length > 3 ? mapper.readTree(new File(args[3])).get(JRParameter.REPORT_TIME_ZONE) : null;
+        if (given != null && given.isTextual()) {
+            ZONE = TimeZone.getTimeZone(given.asText());
+            TimeZone.setDefault(ZONE);
+        } else {
+            // Without one, the report fills in the zone its template (or jasperreports.properties)
+            // names in net.sf.jasperreports.default.timezone, if any: that one then.
+            String named = JRPropertiesUtil.getInstance(DefaultJasperReportsContext.getInstance())
+                .getProperty(report, "net.sf.jasperreports.default.timezone");
+            if (named != null && !named.isEmpty()) {
+                ZONE = TimeZone.getTimeZone(named);
                 TimeZone.setDefault(ZONE);
             }
         }
@@ -81,6 +88,11 @@ public class Oracle {
             net.sf.jasperreports.engine.export.oasis.JROdtExporter x = new net.sf.jasperreports.engine.export.oasis.JROdtExporter();
             x.setExporterInput(new net.sf.jasperreports.export.SimpleExporterInput(print));
             x.setExporterOutput(new net.sf.jasperreports.export.SimpleOutputStreamExporterOutput(args[2]));
+            x.exportReport();
+        } else if (args[2].endsWith(".rtf")) {
+            net.sf.jasperreports.engine.export.JRRtfExporter x = new net.sf.jasperreports.engine.export.JRRtfExporter();
+            x.setExporterInput(new net.sf.jasperreports.export.SimpleExporterInput(print));
+            x.setExporterOutput(new net.sf.jasperreports.export.SimpleWriterExporterOutput(args[2]));
             x.exportReport();
         } else if (args[2].endsWith(".jrpxml")) {
             // The filled print (elements, frames and their boxes), for debugging exporters.

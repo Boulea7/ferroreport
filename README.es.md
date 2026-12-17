@@ -406,7 +406,9 @@ lista), así que el JRXML convertido funciona también en JasperReports:
   columna, `isDataPreSorted`. Si no caben a lo ancho se parten en bloques de
   columnas, y si no caben a lo alto siguen en la página siguiente con las cabeceras repetidas.
 - Exportación a Word (DOCX) como la de JasperReports: una tabla por página, cada elemento en las
-  celdas que cubre, con sus fuentes, colores, bordes e imágenes.
+  celdas que cubre, con sus fuentes, colores, bordes e imágenes, y el espaciado antes y después,
+  las sangrías, las tabulaciones y el interlineado de cada texto como propiedades del párrafo
+  (también en ODT).
 - Exportación a PowerPoint (`.pptx`) como la de JasperReports: una diapositiva del tamaño de la
   página por cada página, cada texto un cuadro de texto con sus fuentes, colores, alineación,
   relleno y rotación, los rectángulos, elipses y líneas como formas, y las imágenes, gráficos y

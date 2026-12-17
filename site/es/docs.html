@@ -377,7 +377,7 @@ ferroreport serve [options]</pre>
         <tr><td><code>--db &lt;url&gt;</code></td><td>Llena el reporte con su propia consulta SQL, y sus subreportes con las suyas (<code>FERROREPORT_DB</code>; la contraseña en <code>FERROREPORT_DB_PASSWORD</code>). Ver <a href="#database">Filas desde una base de datos</a></td></tr>
         <tr><td><code>--timeout &lt;seconds&gt;</code></td><td>Se detiene si la generación tarda más que esto</td></tr>
         <tr><td><code>-l, --locale &lt;tag&gt;</code></td><td>El formato de números y fechas: <code>en_US</code> (por defecto), <code>en_GB</code>, <code>en_DE</code>, <code>en_AU</code> (y las otras regiones de habla inglesa), <code>es_DO</code>, <code>es_MX</code>, <code>es_ES</code>, <code>es_AR</code>, <code>es_CO</code>, <code>es_CL</code>, <code>es_PE</code> (y los otros países hispanohablantes), <code>fr</code>, <code>fr_FR</code>, <code>fr_BE</code>, <code>fr_CA</code>, <code>fr_CH</code>, <code>fr_LU</code>, <code>fr_MA</code>, <code>fr_SN</code> (y las otras regiones francesas), <code>pt</code>, <code>pt_BR</code>, <code>pt_PT</code>, <code>pt_MO</code>, <code>it</code>, <code>it_IT</code>, <code>it_CH</code>, <code>de</code>, <code>de_DE</code>, <code>de_AT</code>, <code>de_CH</code>, <code>ja</code>, <code>ja_JP</code></td></tr>
-        <tr><td><code>--time-zone &lt;id&gt;</code></td><td>La zona horaria en que se escriben las fechas, como <code>REPORT_TIME_ZONE</code>: <code>America/Santo_Domingo</code>, <code>Europe/Madrid</code>, <code>GMT-04:00</code>... (por defecto: UTC)</td></tr>
+        <tr><td><code>--time-zone &lt;id&gt;</code></td><td>La zona horaria en que se escriben las fechas, como <code>REPORT_TIME_ZONE</code>: <code>America/Santo_Domingo</code>, <code>Europe/Madrid</code>, <code>GMT-04:00</code>... (por defecto: UTC). La <code>net.sf.jasperreports.default.timezone</code> de una plantilla gana sobre ella</td></tr>
         <tr><td><code>--font Family=file.ttf[:bold][:italic]</code></td><td>Registra una fuente más. Repítelo para cada estilo</td></tr>
         <tr><td><code>--font-set "Name=Family,Family"</code></td><td>Define un conjunto de fuentes, como lo hace una extensión de fuentes de JasperReports. Ver <a href="#fonts">Fuentes</a></td></tr>
         <tr><td><code>--font-fallback</code></td><td>Dibuja los caracteres que le faltan a la fuente de un texto con otra fuente que sí los tiene. Ver <a href="#fonts">Fuentes</a></td></tr>
@@ -779,7 +779,10 @@ std::fs::write("invoice.pdf", pdf)?;</pre>
 &lt;dataSourceExpression&gt;&lt;![CDATA[new JRMapCollectionDataSource($F{lines})]]&gt;&lt;/dataSourceExpression&gt;
 &lt;subreportExpression&gt;&lt;![CDATA["lines.jasper"]]&gt;&lt;/subreportExpression&gt;    # se lee de lines.jrxml</pre>
       <p><code>JRBeanCollectionDataSource</code>, <code>((JsonDataSource)$P{REPORT_DATA_SOURCE}).subDataSource("lines")</code> y
-        <code>JREmptyDataSource</code> funcionan igual. Se soportan los parámetros de los subreportes y los valores que devuelven.</p>
+        <code>JREmptyDataSource</code> funcionan igual. Se soportan los parámetros de los subreportes y los valores que devuelven.
+        Un subreporte con varias columnas, o llenado a lo ancho (<code>printOrder="Horizontal"</code>), se llena página a página con el
+        espacio que le da el reporte que lo contiene, como lo llena JasperReports: sus columnas lado a lado en cada página, cada una con
+        su encabezado y su pie de columna, y su pie de página justo debajo.</p>
       <p>Un libro de reportes (<code>sectionType="Part"</code>) pone otros reportes uno tras otro: cada <code>&lt;part&gt;</code> llena el
         reporte que nombra su <code>&lt;p:subreportPart&gt;</code>, buscado igual, en páginas propias (su tamaño, su numeración). Una parte
         evaluada en Report se llena al final en su lugar, y con <code>net.sf.jasperreports.bookmarks.data.source.parameter</code> en
@@ -882,7 +885,8 @@ std::fs::write("invoice.pdf", pdf)?;</pre>
       <p>Pide <code>docx</code> (<code>-o report.docx</code>, <code>format="docx"</code>, <code>Format::Docx</code>,
         <code>Format.DOCX</code>) y obtienes un documento de Word armado como el del exportador DOCX de JasperReports: cada página es una tabla cortada en los
         bordes de sus elementos, y cada elemento ocupa las celdas que cubre. Los textos conservan sus fuentes, tamaños, colores, tramos con estilo,
-        alineación, márgenes internos, bordes y fondos; las imágenes, los gráficos y los códigos de barras son imágenes; las líneas y los rectángulos pasan a ser bordes
+        alineación, márgenes internos, bordes y fondos, y su espaciado antes y después, sangrías, tabulaciones e interlineado como
+        propiedades del párrafo (también en ODT); las imágenes, los gráficos y los códigos de barras son imágenes; las líneas y los rectángulos pasan a ser bordes
         y fondos de celda. Un salto de página separa las páginas, así que el documento tiene tantas páginas como el PDF. Como el de Jasper, el documento está
         hecho para leer y editar un poco, no para que el texto se reacomode: los rectángulos redondeados y las elipses salen como cajas simples.</p>
 
@@ -1152,7 +1156,10 @@ ferroreport.render_to_file("sales.jrxml", "sales.pdf", rows)</pre>
         sin moneda (<code>es</code>, <code>en</code>, <code>es_419</code>).</p>
       <p>Las fechas se escriben en la zona horaria del reporte, <code>REPORT_TIME_ZONE</code>: UTC salvo que des otra, como parámetro
         (<code>{"REPORT_TIME_ZONE": "America/Santo_Domingo"}</code> en los parámetros, una clave de <code>params</code> en la API HTTP) o con
-        <code>--time-zone</code> (<code>Renderer::time_zone</code> en Rust). El ID es un nombre de la base de datos tz (<code>Europe/Madrid</code>,
+        <code>--time-zone</code> (<code>Renderer::time_zone</code> en Rust). Una plantilla que nombra su propia zona en la propiedad
+        <code>net.sf.jasperreports.default.timezone</code> (o un <code>jasperreports.properties</code> entre los recursos que la nombra)
+        se llena en esa salvo que reciba <code>REPORT_TIME_ZONE</code>: como en JasperReports, donde <code>--time-zone</code> sería la
+        zona de la máquina, la propiedad gana sobre ella. El ID es un nombre de la base de datos tz (<code>Europe/Madrid</code>,
         <code>Asia/Kolkata</code>), uno de los IDs de tres letras de Java (<code>PST</code>, <code>EST</code>) o un desfase
         (<code>GMT-04:00</code>); uno que ferroreport no conoce detiene la generación. <code>z</code>, <code>zzzz</code>, <code>Z</code> y
         <code>X</code>, y los estilos de hora <code>long</code> y <code>full</code>, escriben el nombre de la zona en el idioma del locale y su

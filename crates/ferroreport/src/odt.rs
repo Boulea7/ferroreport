@@ -16,6 +16,7 @@ use crate::fonts::FontSet;
 use crate::grid::{self, Cell, CellStyle, Node, What};
 use crate::model::{HAlign, Pen, Rotation, VAlign};
 use crate::odf::{self, pt, Pictures, Styles};
+use crate::paragraph::{TabAlign, TextParagraph};
 use crate::print::{CellInfo, PrintItem, Shape};
 use crate::xlsx::NATURE;
 use std::collections::HashMap;
@@ -192,7 +193,7 @@ impl<W: std::io::Write> OdtStream<W> {
             What::Text(t) => {
                 let ce = cell_style(&mut self.styles, style, Some(t), None);
                 let _ = write!(out, " table:style-name=\"{ce}\" office:value-type=\"string\">");
-                let p = paragraph_style(&mut self.styles, t);
+                let p = paragraph_style(&mut self.styles, t, node.paragraph);
                 let link = self.links.get(&(node.x, node.y)).cloned();
                 let mark = link.as_ref().and_then(|l| l.anchor.as_deref()).map(crate::xlsx::excel_name);
                 odf::paragraphs(&mut self.styles, out, t, Some(&p), !t.runs.is_empty(), false, mark.as_deref(), link.as_deref());
@@ -335,19 +336,72 @@ fn cell_style(
     styles.style("ce", "table-cell", "", &props)
 }
 
-/// A text's paragraph style: its alignment and font.
-fn paragraph_style(styles: &mut Styles, t: &CellInfo) -> String {
+/// A text's paragraph style: its alignment, font, and the paragraph properties JasperReports'
+/// ODT exporter writes (`ParagraphStyle`): line spacing, indents, space before and after, in
+/// inches cut to four decimals, and tab stops.
+fn paragraph_style(styles: &mut Styles, t: &CellInfo, para: Option<&TextParagraph>) -> String {
+    use crate::model::LineSpacing;
+    let default = TextParagraph { paragraph: Default::default(), line_spacing: LineSpacing::Single };
+    let p = para.unwrap_or(&default);
+    let q = &p.paragraph;
+    let line = match p.line_spacing {
+        LineSpacing::Single => " fo:line-height=\"100%\"".to_string(),
+        LineSpacing::OneAndHalf => " fo:line-height=\"150%\"".to_string(),
+        LineSpacing::Double => " fo:line-height=\"200%\"".to_string(),
+        LineSpacing::Proportional(k) => format!(" fo:line-height=\"{}%\"", java_float(100.0 * k)),
+        LineSpacing::AtLeast(size) => format!(" style:line-height-at-least=\"{}\"", inches(size as f64)),
+        LineSpacing::Fixed(size) => format!(" fo:line-height=\"{}\"", inches(size as f64)),
+    };
     let mut props = format!(
-        "<style:paragraph-properties fo:text-align=\"{}\" fo:margin-left=\"0pt\" fo:margin-right=\"0pt\" fo:margin-top=\"0pt\" fo:margin-bottom=\"0pt\" fo:text-indent=\"0pt\" fo:line-height=\"100%\"/>",
-        odf::text_align(t.halign)
+        "<style:paragraph-properties{line} fo:text-align=\"{}\" fo:text-indent=\"{}\" fo:margin-left=\"{}\" fo:margin-right=\"{}\" fo:margin-top=\"{}\" fo:margin-bottom=\"{}\"",
+        odf::text_align(t.halign),
+        inches(q.first_line_indent as f64),
+        inches(q.left_indent as f64),
+        inches(q.right_indent as f64),
+        inches(q.spacing_before as f64),
+        inches(q.spacing_after as f64),
     );
+    if q.tab_stops.is_empty() {
+        props.push_str("/>");
+    } else {
+        props.push_str("><style:tab-stops>");
+        for stop in &q.tab_stops {
+            let kind = match stop.align {
+                TabAlign::Left => "left",
+                TabAlign::Center => "center",
+                TabAlign::Right => "right",
+            };
+            let _ = write!(props, "<style:tab-stop style:type=\"{kind}\" style:position=\"{}\"/>", inches(stop.position as f64));
+        }
+        props.push_str("</style:tab-stops></style:paragraph-properties>");
+    }
     props.push_str(&styles.text_properties(&t.font, t.color, None, crate::rich::Script::Normal));
     styles.style("P", "paragraph", "", &props)
 }
 
+/// A length of `pt` points in inches as JasperReports writes it (`LengthUtil.inchFloor4Dec`,
+/// printed as a Java `double`): `0.1666in`, `1.25in`, `0.0in`.
+fn inches(pt: f64) -> String {
+    let v = (pt / 72.0 * 10000.0).floor() / 10000.0;
+    format!("{}in", java_number(format!("{v}")))
+}
+
+/// A `float` as Java prints it (`160.0`, `114.99999`).
+fn java_float(v: f32) -> String {
+    java_number(format!("{v}"))
+}
+
+fn java_number(s: String) -> String {
+    if s.contains(['.', 'e', 'E']) || s.contains("inf") || s.contains("NaN") {
+        s
+    } else {
+        format!("{s}.0")
+    }
+}
+
 /// The default paragraph: no space around it, and as small as it can be (the paragraphs of
 /// empty cells use it, and must not make their rows taller).
-const DEFAULT_PARAGRAPH: &str = "<style:paragraph-properties fo:margin-top=\"0pt\" fo:margin-bottom=\"0pt\" fo:line-height=\"100%\"/><style:text-properties fo:font-size=\"1pt\" style:font-size-asian=\"1pt\" style:font-size-complex=\"1pt\"/>";
+const DEFAULT_PARAGRAPH: &str = "<style:paragraph-properties fo:margin-top=\"0pt\" fo:margin-bottom=\"0pt\" fo:line-height=\"100%\" style:tab-stop-distance=\"0.5555in\"/><style:text-properties fo:font-size=\"1pt\" style:font-size-asian=\"1pt\" style:font-size-complex=\"1pt\"/>";
 
 /// `content.xml` from its styles to the first page.
 const BODY_START: &str = "<office:body>\n<office:text>\n";
@@ -422,5 +476,100 @@ mod tests {
         let xml = content(&parts);
         assert!(!xml.contains("<table:table "));
         assert!(xml.contains("<office:text>"));
+    }
+
+    /// The paragraph properties of the paragraph whose text starts with `text`.
+    fn props<'a>(xml: &'a str, text: &str) -> &'a str {
+        let at = xml.find(&format!(">{text}")).unwrap_or_else(|| panic!("{text}"));
+        let open = xml[..at].rfind("<text:p text:style-name=\"").unwrap() + "<text:p text:style-name=\"".len();
+        let name = &xml[open..open + xml[open..].find('"').unwrap()];
+        let style = xml.find(&format!("<style:style style:name=\"{name}\" style:family=\"paragraph\">")).unwrap();
+        let start = style + xml[style..].find("<style:paragraph-properties").unwrap();
+        let end = start + xml[start..].find("<style:text-properties").unwrap();
+        &xml[start..end]
+    }
+
+    /// Spacing before and after, line spacing, indents and tab stops, as JasperReports 6.20.6
+    /// writes them for fixture 82 (unzipped and compared element by element), in inches cut to
+    /// four decimals.
+    #[test]
+    fn writes_paragraph_spacing_like_jasperreports() {
+        let (_, parts, _) = render("82-paragraph-spacing", None);
+        let xml = content(&parts);
+        let p = |line: &str, align: &str, indent: &str, left: &str, right: &str, top: &str, bottom: &str| {
+            format!(
+                "<style:paragraph-properties {line} fo:text-align=\"{align}\" fo:text-indent=\"{indent}in\" fo:margin-left=\"{left}in\" fo:margin-right=\"{right}in\" fo:margin-top=\"{top}in\" fo:margin-bottom=\"{bottom}in\""
+            )
+        };
+        let single = "fo:line-height=\"100%\"";
+        assert_eq!(props(xml, "Top and left"), p(single, "start", "0.0", "0.0", "0.0", "0.1666", "0.1111") + "/>");
+        assert_eq!(props(xml, "Bottom and right"), p(single, "end", "0.0", "0.0", "0.0", "0.1666", "0.1111") + "/>");
+        assert_eq!(
+            props(xml, "Justified with one"),
+            p("fo:line-height=\"150%\"", "justify", "0.0", "0.0", "0.0", "0.1388", "0.1388") + "/>"
+        );
+        assert_eq!(
+            props(xml, "Fixed spacing of 14"),
+            p("fo:line-height=\"0.1944in\"", "start", "0.0", "0.0", "0.0", "0.0833", "0.0") + "/>"
+        );
+        assert_eq!(
+            props(xml, "From the style Spaced"),
+            p("fo:line-height=\"130.0%\"", "start", "0.0", "0.0", "0.0", "0.1388", "0.0833") + "/>"
+        );
+        assert_eq!(props(xml, "MoreSpaced inherits"), p(single, "start", "0.0", "0.0", "0.0", "0.2777", "0.0833") + "/>");
+        assert_eq!(
+            props(xml, "Tab stops and indents"),
+            p(single, "start", "0.2083", "0.0694", "0.0", "0.1527", "0.0")
+                + "><style:tab-stops><style:tab-stop style:type=\"right\" style:position=\"1.25in\"/></style:tab-stops></style:paragraph-properties>"
+        );
+        assert_eq!(props(xml, "A fixed style property"), p(single, "start", "0.0", "0.0", "0.0", "0.2222", "0.4166") + "/>");
+        assert_eq!(props(xml, "A note long enough"), p(single, "start", "0.0", "0.0", "0.0", "0.0", "0.0") + "/>");
+        // JasperReports' tab stops every 40 points.
+        let styles = &parts.iter().find(|(n, _)| n == "styles.xml").unwrap().1;
+        assert!(styles.contains("style:tab-stop-distance=\"0.5555in\""));
+    }
+
+    /// At least, proportional and double line spacing, a negative first line indent and a
+    /// right indent, as JasperReports 6.20.6 writes them for the same template.
+    #[test]
+    fn writes_every_line_spacing_like_jasperreports() {
+        let text = |x: i32, paragraph: &str, text: &str| {
+            format!(
+                "<staticText><reportElement x=\"{x}\" y=\"0\" width=\"170\" height=\"80\"/><textElement>{paragraph}</textElement><text><![CDATA[{text}]]></text></staticText>"
+            )
+        };
+        let template = format!(
+            r#"<jasperReport xmlns="http://jasperreports.sourceforge.net/jasperreports" name="spacing-kinds" whenNoDataType="AllSectionsNoDetail" pageWidth="595" pageHeight="842" columnWidth="555" leftMargin="20" rightMargin="20" topMargin="20" bottomMargin="20">
+<style name="Base" isDefault="true" fontName="DejaVu Sans" fontSize="10"/><title><band height="100">{}{}{}</band></title></jasperReport>"#,
+            text(0, r#"<paragraph lineSpacing="Double" spacingAfter="3"/>"#, "Double spacing.\nSecond line."),
+            text(
+                190,
+                r#"<paragraph lineSpacing="AtLeast" lineSpacingSize="16.5" rightIndent="12" leftIndent="7"/>"#,
+                "At least 16.5.\nSecond line."
+            ),
+            text(
+                380,
+                r#"<paragraph lineSpacing="Proportional" lineSpacingSize="1.15" firstLineIndent="-10" leftIndent="20"><tabStop position="33" alignment="Center"/><tabStop position="75" alignment="Left"/></paragraph>"#,
+                "Proportional 1.15\ttab\nSecond\tline."
+            ),
+        );
+        let mut r = crate::Renderer::new();
+        let report = r.parse(&template).unwrap();
+        let odt = r.render_report_json(&report, &serde_json::json!([]), &serde_json::json!({}), crate::Format::Odt).unwrap();
+        let parts: Vec<(String, String)> =
+            crate::zip::tests::read(&odt).into_iter().map(|(n, d)| (n, String::from_utf8_lossy(&d).into_owned())).collect();
+        let xml = content(&parts);
+        assert_eq!(
+            props(xml, "Double spacing."),
+            "<style:paragraph-properties fo:line-height=\"200%\" fo:text-align=\"start\" fo:text-indent=\"0.0in\" fo:margin-left=\"0.0in\" fo:margin-right=\"0.0in\" fo:margin-top=\"0.0in\" fo:margin-bottom=\"0.0416in\"/>"
+        );
+        assert_eq!(
+            props(xml, "At least 16.5."),
+            "<style:paragraph-properties style:line-height-at-least=\"0.2291in\" fo:text-align=\"start\" fo:text-indent=\"0.0in\" fo:margin-left=\"0.0972in\" fo:margin-right=\"0.1666in\" fo:margin-top=\"0.0in\" fo:margin-bottom=\"0.0in\"/>"
+        );
+        assert_eq!(
+            props(xml, "Proportional 1.15"),
+            "<style:paragraph-properties fo:line-height=\"115.0%\" fo:text-align=\"start\" fo:text-indent=\"-0.1389in\" fo:margin-left=\"0.2777in\" fo:margin-right=\"0.0in\" fo:margin-top=\"0.0in\" fo:margin-bottom=\"0.0in\"><style:tab-stops><style:tab-stop style:type=\"center\" style:position=\"0.4583in\"/><style:tab-stop style:type=\"left\" style:position=\"1.0416in\"/></style:tab-stops></style:paragraph-properties>"
+        );
     }
 }

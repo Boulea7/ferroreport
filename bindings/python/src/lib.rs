@@ -150,7 +150,11 @@ fn inspect(py: Python<'_>, template: String) -> PyResult<Py<PyAny>> {
         report
             .parameters
             .iter()
-            .filter(|p| p.name != ferroreport::text::HYPHENATE && p.name != ferroreport::text::PARAGRAPHS)
+            .filter(|p| {
+                p.name != ferroreport::text::HYPHENATE
+                    && p.name != ferroreport::text::PARAGRAPHS
+                    && p.name != ferroreport::format::zone::DEFAULT_TIME_ZONE
+            })
             .map(|p| p.name.clone())
             .collect::<Vec<_>>(),
     )?;

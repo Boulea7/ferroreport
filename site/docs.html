@@ -376,7 +376,7 @@ ferroreport serve [options]</pre>
         <tr><td><code>--db &lt;url&gt;</code></td><td>Fills the report from its own SQL query, and its subreports from theirs (<code>FERROREPORT_DB</code>; password in <code>FERROREPORT_DB_PASSWORD</code>). See <a href="#database">Rows from a database</a></td></tr>
         <tr><td><code>--timeout &lt;seconds&gt;</code></td><td>Stops if the render takes longer than this</td></tr>
         <tr><td><code>-l, --locale &lt;tag&gt;</code></td><td>Number and date formatting: <code>en_US</code> (default), <code>en_GB</code>, <code>en_DE</code>, <code>en_AU</code> (and the other English regions), <code>es_DO</code>, <code>es_MX</code>, <code>es_ES</code>, <code>es_AR</code>, <code>es_CO</code>, <code>es_CL</code>, <code>es_PE</code> (and the other Spanish-speaking countries), <code>fr</code>, <code>fr_FR</code>, <code>fr_BE</code>, <code>fr_CA</code>, <code>fr_CH</code>, <code>fr_LU</code>, <code>fr_MA</code>, <code>fr_SN</code> (and the other French regions), <code>pt</code>, <code>pt_BR</code>, <code>pt_PT</code>, <code>pt_MO</code>, <code>it</code>, <code>it_IT</code>, <code>it_CH</code>, <code>de</code>, <code>de_DE</code>, <code>de_AT</code>, <code>de_CH</code>, <code>ja</code>, <code>ja_JP</code></td></tr>
-        <tr><td><code>--time-zone &lt;id&gt;</code></td><td>The time zone dates are written in, as <code>REPORT_TIME_ZONE</code>: <code>America/Santo_Domingo</code>, <code>Europe/Madrid</code>, <code>GMT-04:00</code>... (default: UTC)</td></tr>
+        <tr><td><code>--time-zone &lt;id&gt;</code></td><td>The time zone dates are written in, as <code>REPORT_TIME_ZONE</code>: <code>America/Santo_Domingo</code>, <code>Europe/Madrid</code>, <code>GMT-04:00</code>... (default: UTC). A template's <code>net.sf.jasperreports.default.timezone</code> wins over it</td></tr>
         <tr><td><code>--font Family=file.ttf[:bold][:italic]</code></td><td>Registers an extra font. Repeat it for each style</td></tr>
         <tr><td><code>--font-set "Name=Family,Family"</code></td><td>Defines a font set, as a JasperReports font extension does. See <a href="#fonts">Fonts</a></td></tr>
         <tr><td><code>--font-fallback</code></td><td>Draws characters a text's font lacks in another font that has them. See <a href="#fonts">Fonts</a></td></tr>
@@ -778,7 +778,10 @@ std::fs::write("invoice.pdf", pdf)?;</pre>
 &lt;dataSourceExpression&gt;&lt;![CDATA[new JRMapCollectionDataSource($F{lines})]]&gt;&lt;/dataSourceExpression&gt;
 &lt;subreportExpression&gt;&lt;![CDATA["lines.jasper"]]&gt;&lt;/subreportExpression&gt;    # read from lines.jrxml</pre>
       <p><code>JRBeanCollectionDataSource</code>, <code>((JsonDataSource)$P{REPORT_DATA_SOURCE}).subDataSource("lines")</code> and
-        <code>JREmptyDataSource</code> work the same way. Subreport parameters and return values are supported.</p>
+        <code>JREmptyDataSource</code> work the same way. Subreport parameters and return values are supported.
+        A subreport with several columns, or filled across (<code>printOrder="Horizontal"</code>), is filled a page at a time with the
+        room the report it is in has for it, as JasperReports fills it: its columns side by side on each page, each with its column
+        header and footer, and its page footer right under them.</p>
       <p>A report book (<code>sectionType="Part"</code>) puts other reports one after the other: each <code>&lt;part&gt;</code> fills the report
         its <code>&lt;p:subreportPart&gt;</code> names, found the same way, on pages of its own (its page size, its page numbers). A part
         evaluated at Report time is filled at the end in its place, and with
@@ -881,7 +884,8 @@ std::fs::write("invoice.pdf", pdf)?;</pre>
       <p>Ask for <code>docx</code> (<code>-o report.docx</code>, <code>format="docx"</code>, <code>Format::Docx</code>,
         <code>Format.DOCX</code>) and you get a Word document laid out like JasperReports' DOCX exporter: each page is a table cut at the
         edges of its elements, and each element sits in the cells it covers. Texts keep their fonts, sizes, colors, styled runs,
-        alignment, padding, borders and backgrounds; images, charts and barcodes are pictures; lines and rectangles become cell borders
+        alignment, padding, borders and backgrounds, and their paragraph spacing, indents, tab stops and line spacing as the
+        paragraph's properties (in ODT too); images, charts and barcodes are pictures; lines and rectangles become cell borders
         and backgrounds. A page break separates the pages, so the document has as many pages as the PDF. Like Jasper's, the document is
         made for reading and light editing, not for reflowing: rounded rectangles and ellipses come out as plain boxes.</p>
 
@@ -1151,7 +1155,10 @@ ferroreport.render_to_file("sales.jrxml", "sales.pdf", rows)</pre>
         that has no currency (<code>es</code>, <code>en</code>, <code>es_419</code>).</p>
       <p>Dates are written in the report's time zone, <code>REPORT_TIME_ZONE</code>: UTC unless you give another, as a parameter
         (<code>{"REPORT_TIME_ZONE": "America/Santo_Domingo"}</code> in the parameters, a <code>params</code> key of the HTTP API) or with
-        <code>--time-zone</code> (<code>Renderer::time_zone</code> in Rust). The ID is a tz database name (<code>Europe/Madrid</code>,
+        <code>--time-zone</code> (<code>Renderer::time_zone</code> in Rust). A template that names its own zone in the property
+        <code>net.sf.jasperreports.default.timezone</code> (or a <code>jasperreports.properties</code> among the resources that does)
+        fills in that one unless it is given <code>REPORT_TIME_ZONE</code>: as in JasperReports, where <code>--time-zone</code> would be
+        the machine's zone, the property wins over it. The ID is a tz database name (<code>Europe/Madrid</code>,
         <code>Asia/Kolkata</code>), one of Java's three-letter IDs (<code>PST</code>, <code>EST</code>) or an offset
         (<code>GMT-04:00</code>); one ferroreport does not know stops the render. <code>z</code>, <code>zzzz</code>, <code>Z</code> and
         <code>X</code>, and the <code>long</code> and <code>full</code> time styles, write the zone's name in the locale's language and its

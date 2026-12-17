@@ -75,7 +75,8 @@ RENDER OPTIONS:
                                 separated; default none). Encrypts the PDF too
     -l, --locale <tag>          Locale for numbers and dates (default: en_US)
         --time-zone <id>        Time zone dates are written in, as REPORT_TIME_ZONE
-                                (America/Santo_Domingo, Europe/Madrid, GMT-04:00; default: UTC)
+                                (America/Santo_Domingo, Europe/Madrid, GMT-04:00; default: UTC).
+                                A template's net.sf.jasperreports.default.timezone wins over it
         --font <Family=file.ttf[:bold][:italic]>
                                 Register an extra font (repeatable)
         --font-set <Name=Family,Family,...>
@@ -1702,7 +1703,9 @@ fn doctor(args: &[String]) -> CliResult {
         report
             .parameters
             .iter()
-            .filter(|p| p.name != ferroreport::text::HYPHENATE && p.name != ferroreport::text::PARAGRAPHS)
+            .filter(|p| p.name != ferroreport::text::HYPHENATE
+                && p.name != ferroreport::text::PARAGRAPHS
+                && p.name != ferroreport::format::zone::DEFAULT_TIME_ZONE)
             .count(),
         report.fields.len(),
         report.variables.len(),

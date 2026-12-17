@@ -227,6 +227,16 @@ fn segment_offset(stop: Option<TabStop>, right_x: f32) -> f32 {
     }
 }
 
+/// What the DOCX and ODT exporters write as the paragraph properties of a text element, as
+/// JasperReports' exporters write them: its paragraph settings (indents, tab stops, spacing
+/// before and after) and its line spacing. The filler keeps it with the lines it prints of the
+/// element ([`crate::print::text_paragraph`]), for the texts that have either.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct TextParagraph {
+    pub paragraph: Paragraph,
+    pub line_spacing: crate::model::LineSpacing,
+}
+
 /// The box a text is laid out in, as JasperReports sees it.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Geometry {

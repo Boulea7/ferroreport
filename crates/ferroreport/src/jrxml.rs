@@ -1018,8 +1018,9 @@ struct Parser {
     styles: HashMap<String, StyleProps>,
     default_style: StyleProps,
     default_name: Option<String>,
-    /// Conditional styles per style name: (condition, properties of the inner style).
-    conditionals: HashMap<String, Vec<(Expr, StyleProps)>>,
+    /// The conditional styles of each style and of its parents, by style name (only for
+    /// styles that have any).
+    conditionals: HashMap<String, ConditionalChain>,
     warnings: Vec<String>,
     /// `<subDataset>`s by name, parsed before the bands so tables can use them.
     datasets: HashMap<String, Dataset>,
@@ -1037,6 +1038,9 @@ struct Parser {
     xml_themes: Vec<(String, std::result::Result<Vec<u8>, String>)>,
     /// Chart themes already looked up, by name (`None`: drawn without a theme).
     themes: HashMap<String, Option<std::sync::Arc<crate::chart::theme::Theme>>>,
+    /// The report's default time zone (`net.sf.jasperreports.default.timezone`), from its
+    /// properties or a `jasperreports.properties` among the resources.
+    default_time_zone: Option<String>,
     /// Paragraph settings of the text elements (and conditional-style variants) that have any,
     /// by [`crate::paragraph::handle`] (see [`crate::model::PARAGRAPH`]).
     paragraphs: std::collections::BTreeMap<u64, crate::paragraph::Paragraph>,
@@ -1139,8 +1143,57 @@ fn split_bytes<'a>(bytes: &'a [u8], sep: &[u8]) -> Vec<&'a [u8]> {
     out
 }
 
-/// Most conditional styles one element may combine (variants are precomputed per subset).
-const MAX_CONDITIONAL_STYLES: usize = 4;
+/// Most conditional styles one element may combine, those of its style's parents included
+/// (variants are precomputed per subset: 64 at most).
+const MAX_CONDITIONAL_STYLES: usize = 6;
+
+/// The conditional styles of a style and of its parents, and what JasperReports makes of those
+/// that apply (`JRFillElementContainer.buildConsolidatedStyle`): one style without a parent
+/// into which it appends, from the topmost parent down, each style's own attributes and then
+/// those of its conditional styles that apply, the first one declared last. A style's own
+/// attribute so wins over its parents' conditional styles, a conditional style over the style
+/// it belongs to, and the first conditional style of a style that applies over the others.
+#[derive(Clone)]
+struct ConditionalChain {
+    /// The style, then its parent, and so on: own attributes and conditional styles.
+    layers: Vec<(StyleProps, Vec<(Expr, StyleProps)>)>,
+    /// The default style, which a consolidated style takes what it does not set from, as
+    /// the topmost style of the chain does.
+    fallback: Option<StyleProps>,
+}
+
+impl ConditionalChain {
+    /// The conditions an element evaluates, in JasperReports' order (the style's, then its
+    /// parent's...), at most [`MAX_CONDITIONAL_STYLES`]: bit `i` of a variant's mask is the
+    /// `i`-th.
+    fn conditions(&self) -> impl Iterator<Item = &Expr> {
+        self.layers.iter().flat_map(|(_, c)| c.iter().map(|(e, _)| e)).take(MAX_CONDITIONAL_STYLES)
+    }
+
+    /// The consolidated style when the conditions in `mask` are true.
+    fn consolidated(&self, mask: usize) -> StyleProps {
+        let mut starts = Vec::with_capacity(self.layers.len());
+        let mut at = 0;
+        for (_, conditions) in &self.layers {
+            starts.push(at);
+            at += conditions.len();
+        }
+        let mut props = StyleProps::default();
+        for ((own, conditions), start) in self.layers.iter().zip(starts).rev() {
+            props = own.flat_over(&props);
+            for (j, (_, cprops)) in conditions.iter().enumerate().rev() {
+                let bit = start + j;
+                if bit < MAX_CONDITIONAL_STYLES && mask & (1 << bit) != 0 {
+                    props = cprops.flat_over(&props);
+                }
+            }
+        }
+        match &self.fallback {
+            Some(fallback) => props.over(fallback),
+            None => props,
+        }
+    }
+}
 
 impl Parser {
     fn new(root: &Node, load: Loader) -> Result<Parser> {
@@ -1184,25 +1237,27 @@ impl Parser {
         // Second pass: the styles as elements see them.
         let mut resolved: Vec<StyleProps> = Vec::with_capacity(nodes.len());
         let mut styles: HashMap<String, StyleProps> = HashMap::new();
-        let mut raw_conditionals: Vec<(String, String, StyleProps)> = Vec::new();
+        // Each style's own attributes and its conditional styles (condition, inner style).
+        let mut layers: Vec<(StyleProps, Vec<(String, StyleProps)>)> = Vec::with_capacity(nodes.len());
         for (i, s) in nodes.iter().enumerate() {
-            let props = StyleProps::from_style_node(s);
+            let own = StyleProps::from_style_node(s);
             let props = match parents[i] {
-                Some(p) => props.over(&resolved[p]),
-                None if !base_chain.contains(&i) => props.over(&fallback),
-                None => props,
+                Some(p) => own.over(&resolved[p]),
+                None if !base_chain.contains(&i) => own.over(&fallback),
+                None => own.clone(),
             };
             resolved.push(props.clone());
-            let Some(name) = s.attr("name") else { continue };
-            // A style defined again replaces the conditions of the one before.
-            raw_conditionals.retain(|(n, ..)| n != name);
+            let mut conditions = Vec::new();
             for cs in s.children_named("conditionalStyle") {
                 let cond = cs.child("conditionExpression").map(|c| c.text.clone()).unwrap_or_default();
                 // JRXML 6 puts the style in a `<style>` inside; JRXML 7 on the condition itself.
                 let inner = cs.child("style").map(StyleProps::from_style_node).unwrap_or_else(|| StyleProps::from_style_node(cs));
-                raw_conditionals.push((name.to_string(), cond, inner));
+                conditions.push((cond, inner));
             }
-            styles.insert(name.to_string(), props);
+            layers.push((own, conditions));
+            if let Some(name) = s.attr("name") {
+                styles.insert(name.to_string(), props);
+            }
         }
         let default_style = default_index.map(|i| resolved[i].clone()).unwrap_or_default();
         let default_name = default_index.and_then(|i| nodes[i].attr("name")).map(str::to_string);
@@ -1227,6 +1282,7 @@ impl Parser {
             chart_theme: None,
             xml_themes: Vec::new(),
             themes: HashMap::new(),
+            default_time_zone: None,
             paragraphs: Default::default(),
             own_classes: own_classes(root),
         };
@@ -1243,14 +1299,58 @@ impl Parser {
             .map(|(_, v)| v.trim().to_string())
             .or_else(|| load("jasperreports.properties").and_then(|b| java_property(&String::from_utf8_lossy(&b), THEME)));
         parser.xml_themes = xml_chart_themes(load);
-        for (name, cond, props) in raw_conditionals {
-            if let Some(e) = parser.expr(&cond)? {
-                parser.conditionals.entry(name).or_default().push((e, props));
+        // The time zone a report fills in when it is given no REPORT_TIME_ZONE
+        // (JRFillDataset.defaultTimeZone): the report's property, else the one of
+        // jasperreports.properties; empty, the machine's (for ferroreport, the renderer's).
+        const ZONE: &str = crate::format::zone::DEFAULT_TIME_ZONE;
+        let zone = parser
+            .report_properties
+            .iter()
+            .find(|(k, _)| k == ZONE)
+            .map(|(_, v)| v.clone())
+            .or_else(|| load("jasperreports.properties").and_then(|b| java_property(&String::from_utf8_lossy(&b), ZONE)));
+        parser.default_time_zone = zone.filter(|z| !z.is_empty()).map(|z| match crate::format::zone::TimeZone::parse(z.trim()) {
+            Some(_) => z.trim().to_string(),
+            None => {
+                // Java's TimeZone.getTimeZone takes an ID it does not know as GMT.
+                warnings.push(format!("{ZONE}: unknown time zone `{z}`, dates are written in GMT as JasperReports does"));
+                "GMT".to_string()
             }
+        });
+        // The conditional styles an element with each style evaluates: those of the style (its
+        // last definition) and of each of its parents, as JasperReports collects them.
+        let mut conditions: Vec<Vec<(Expr, StyleProps)>> = Vec::with_capacity(layers.len());
+        for (_, list) in &layers {
+            let mut parsed = Vec::new();
+            for (cond, props) in list {
+                if let Some(e) = parser.expr(cond)? {
+                    parsed.push((e, props.clone()));
+                }
+            }
+            conditions.push(parsed);
         }
-        for (name, list) in &parser.conditionals {
-            if list.len() > MAX_CONDITIONAL_STYLES {
-                warnings.push(format!("style `{name}`: only the first {MAX_CONDITIONAL_STYLES} conditional styles are applied"));
+        let mut names: Vec<(&str, usize)> = latest.into_iter().collect();
+        names.sort_unstable();
+        for (name, index) in names {
+            let mut chain = ConditionalChain { layers: Vec::new(), fallback: None };
+            let mut at = Some(index);
+            let mut seen = Vec::new();
+            while let Some(i) = at.filter(|i| !seen.contains(i)) {
+                seen.push(i);
+                chain.layers.push((layers[i].0.clone(), conditions[i].clone()));
+                if parents[i].is_none() && !base_chain.contains(&i) && default_index.is_some() {
+                    chain.fallback = Some(fallback.clone());
+                }
+                at = parents[i];
+            }
+            let count = chain.layers.iter().map(|(_, c)| c.len()).sum::<usize>();
+            if count > MAX_CONDITIONAL_STYLES {
+                warnings.push(format!(
+                    "style `{name}`: only the first {MAX_CONDITIONAL_STYLES} conditional styles of the style and its parents are applied"
+                ));
+            }
+            if count > 0 {
+                parser.conditionals.insert(name.to_string(), chain);
             }
         }
         parser.warnings = warnings;
@@ -1308,6 +1408,17 @@ impl Parser {
                     name: crate::text::HYPHENATE.to_string(),
                     class: JavaType::String,
                     default: Some(Expr::Lit(crate::value::Value::str(value.as_str()))),
+                });
+            }
+        }
+        // The default time zone has no place in the model in 1.x: it is the default of a hidden
+        // parameter of the property's name (crate::format::zone::DEFAULT_TIME_ZONE).
+        if let Some(zone) = &self.default_time_zone {
+            if !parameters.iter().any(|p| p.name == crate::format::zone::DEFAULT_TIME_ZONE) {
+                parameters.push(Parameter {
+                    name: crate::format::zone::DEFAULT_TIME_ZONE.to_string(),
+                    class: JavaType::String,
+                    default: Some(Expr::Lit(crate::value::Value::str(zone.as_str()))),
                 });
             }
         }
@@ -2834,12 +2945,8 @@ impl Parser {
         // Conditional styles of the element's style (or of the default style): one variant per
         // combination of conditions, chosen at fill time.
         let style_name = re.attr("style").map(str::to_string).or_else(|| self.default_name.clone());
-        let conds: Vec<(Expr, StyleProps)> = style_name
-            .and_then(|name| self.conditionals.get(&name).cloned())
-            .unwrap_or_default()
-            .into_iter()
-            .take(MAX_CONDITIONAL_STYLES)
-            .collect();
+        let chain = style_name.and_then(|name| self.conditionals.get(&name).cloned());
+        let conds: Vec<Expr> = chain.iter().flat_map(|c| c.conditions()).cloned().collect();
         let mut variants = Vec::new();
         // What the style property expressions set over, for each variant.
         let mut layered = Vec::new();
@@ -2850,12 +2957,11 @@ impl Parser {
         if !conds.is_empty() {
             variants.reserve(1 << conds.len());
             for mask in 0..(1usize << conds.len()) {
-                let mut props = base.clone();
-                for (i, (_, cprops)) in conds.iter().enumerate() {
-                    if mask & (1 << i) != 0 {
-                        props = cprops.flat_over(&props);
-                    }
-                }
+                // No condition true: the style as it is; else the consolidated style.
+                let props = match &chain {
+                    Some(chain) if mask != 0 => chain.consolidated(mask),
+                    _ => base.clone(),
+                };
                 if !dynamic.is_empty() {
                     layered.push(own.layered_json_over(&props));
                 }
@@ -2871,7 +2977,7 @@ impl Parser {
             layered.push(own.layered_json_over(&base));
             variants.push(parts.clone());
         }
-        let mut conditions: Vec<Expr> = conds.into_iter().map(|(e, _)| e).collect();
+        let mut conditions: Vec<Expr> = conds;
         if !dynamic.is_empty() {
             let pdf_field = dynamic.iter().any(|(name, _)| name.starts_with(PDF_FIELD_PREFIX)).then(|| {
                 let mut properties = serde_json::Map::new();
