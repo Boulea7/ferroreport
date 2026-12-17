@@ -106,6 +106,25 @@ fn instants_in_expressions() {
 }
 
 #[test]
+fn report_time_zone_get_id() {
+    let report = template(&[""], "$P{REPORT_TIME_ZONE}.getID()");
+    for (zone, expected) in [
+        (" America/Santo_Domingo ", "America/Santo_Domingo"),
+        ("UTC", "UTC"),
+        ("PST", "PST"),
+        ("EST", "EST"),
+        ("GMT-04:00", "GMT-04:00"),
+        ("GMT+5:30", "GMT+05:30"),
+        ("GMT+0530", "GMT+05:30"),
+        ("GMT-00:00", "GMT-00:00"),
+    ] {
+        assert_eq!(render(&report, "en_US", json!([{}]), json!({ "REPORT_TIME_ZONE": zone })), [expected], "{zone}");
+    }
+    let groovy = report.replace("<jasperReport ", r#"<jasperReport language="groovy" "#);
+    assert_eq!(render(&groovy, "en_US", json!([{}]), json!({})), ["UTC"]);
+}
+
+#[test]
 fn an_unknown_zone_is_an_error() {
     let template = template(&["z"], "$F{when}");
     let err = Renderer::new()
