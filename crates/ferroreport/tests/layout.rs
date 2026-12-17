@@ -871,3 +871,77 @@ fn a_stretching_text_with_nothing_to_print_keeps_its_height() {
     // are a point taller.
     assert_eq!(gaps, [19.0, 19.0, 20.0, 20.0, 19.0], "{rows:?}");
 }
+
+/// A report on 500-point pages with a 230-point title (or none) and a detail band of `band`.
+fn under_title(attrs: &str, title: bool, group: &str, band: &str) -> String {
+    let title = if title {
+        r#"<title><band height="230"><staticText><reportElement x="0" y="0" width="200" height="20"/><text><![CDATA[Title]]></text></staticText></band></title>"#
+    } else {
+        r#"<pageHeader><band height="230"><staticText><reportElement x="0" y="0" width="200" height="20"/><text><![CDATA[Header]]></text></staticText></band></pageHeader>"#
+    };
+    let group = if group.is_empty() {
+        String::new()
+    } else {
+        format!(
+            r#"<group name="g" {group}><groupExpression><![CDATA[$F{{n}}]]></groupExpression><groupHeader><band height="20"><textField><reportElement x="0" y="0" width="200" height="20"/><textFieldExpression><![CDATA["Group " + $F{{n}}]]></textFieldExpression></textField></band></groupHeader></group>"#
+        )
+    };
+    format!(
+        r#"<jasperReport xmlns="http://jasperreports.sourceforge.net/jasperreports" name="t" pageWidth="300" pageHeight="500" columnWidth="260" leftMargin="20" rightMargin="20" topMargin="20" bottomMargin="20" {attrs}>
+<style name="Base" isDefault="true" fontName="DejaVu Sans" fontSize="8"/>
+<field name="n" class="java.lang.Integer"/>
+{group}{title}<detail>{band}</detail></jasperReport>"#
+    )
+}
+
+/// The page of each line that starts with one of `prefixes`, in order.
+fn pages_of(template: &str, prefixes: &[&str]) -> Vec<(usize, String)> {
+    lines(template, 2).into_iter().filter(|l| prefixes.iter().any(|p| l.2.starts_with(p))).map(|l| (l.0, l.2)).collect()
+}
+
+#[test]
+fn a_band_that_does_not_fit_under_the_title_moves_to_the_next_page() {
+    // As JasperReports 6.20.6 and 7.1.1 fill them (#200): the title counts as something on
+    // the page, the page header does not; a band whose designed height does not fit under the
+    // title starts on the next page, whatever its splitType, unless its first element fits
+    // (Immediate); one with splitType="Prevent" whose design fits splits there all the same, the
+    // title not being a band of the column; a group header's minHeightToStartNewPage counts.
+    let row = r#"<textField><reportElement x="0" y="0" width="200" height="20"/><textFieldExpression><![CDATA["Row " + $F{n}]]></textFieldExpression></textField>"#;
+    let tall = |split: &str| format!(r#"<band height="280" splitType="{split}">{row}</band>"#);
+    let rows = |pages: [usize; 2]| vec![(pages[0], "Row 1".to_string()), (pages[1], "Row 2".to_string())];
+    assert_eq!(pages_of(&under_title("", true, "", &tall("Stretch")), &["Row"]), rows([2, 3]));
+    assert_eq!(pages_of(&under_title("", true, "", &tall("Prevent")), &["Row"]), rows([2, 3]));
+    assert_eq!(pages_of(&under_title("", true, "", &tall("Immediate")), &["Row"]), rows([1, 2]));
+    assert_eq!(pages_of(&under_title(r#"isTitleNewPage="true""#, true, "", &tall("Stretch")), &["Row"]), rows([2, 3]));
+    let fits = format!(r#"<band height="200">{row}</band>"#);
+    assert_eq!(pages_of(&under_title("", false, "", &fits), &["Row"]), rows([1, 2]));
+    // A band that fits under the title by design but stretches past the page splits there.
+    let lines: String = "L\\n".repeat(30);
+    let stretching = format!(
+        r#"<band height="200" splitType="Prevent">{row}<textField textAdjust="StretchHeight"><reportElement x="0" y="30" width="200" height="20"/><textFieldExpression><![CDATA["{lines}" + "End " + $F{{n}}]]></textFieldExpression></textField></band>"#
+    );
+    let ends = pages_of(&under_title("", true, "", &stretching), &["Row", "End"]);
+    assert_eq!(ends.iter().map(|l| l.0).collect::<Vec<_>>(), [1, 2, 3, 3]);
+    let small = format!(r#"<band height="40">{row}</band>"#);
+    let grouped = pages_of(&under_title("", true, r#"minHeightToStartNewPage="300""#, &small), &["Group", "Row"]);
+    assert_eq!(grouped.iter().map(|l| l.0).collect::<Vec<_>>(), [2, 2, 2, 2]);
+}
+
+#[test]
+fn an_immediate_band_whose_first_element_does_not_fit_moves_whole() {
+    // splitType="Immediate": the band starts where its first element (a line 22 points down)
+    // fits. The fourth does not fit the 10 points left on the page, and goes whole to the next,
+    // its text as far down from the top as the first band's, as in JasperReports 6.20.6 and
+    // 7.1.1 (it used to leave an empty piece on the page and start the next at the line).
+    let template = r#"<jasperReport xmlns="http://jasperreports.sourceforge.net/jasperreports" name="t" pageWidth="300" pageHeight="200" columnWidth="260" leftMargin="20" rightMargin="20" topMargin="20" bottomMargin="20">
+<style name="Base" isDefault="true" fontName="DejaVu Sans" fontSize="8"/>
+<field name="n" class="java.lang.Integer"/>
+<detail><band height="50" splitType="Immediate">
+<textField><reportElement x="0" y="30" width="200" height="20"/><textFieldExpression><![CDATA["Row " + $F{n}]]></textFieldExpression></textField>
+<line><reportElement x="0" y="22" width="200" height="1"/></line>
+</band></detail></jasperReport>"#;
+    let all = lines(template, 5);
+    let at = |text: &str| all.iter().find(|l| l.2 == text).map(|l| (l.0, l.1)).unwrap();
+    assert_eq!(at("Row 3").0, 1);
+    assert_eq!(at("Row 4"), (2, at("Row 1").1));
+}

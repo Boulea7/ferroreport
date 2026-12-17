@@ -6,6 +6,70 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 
 ## Unreleased
 
+- DOCX and ODT write each text's paragraph settings as its paragraph properties, as
+  JasperReports 6.20.6's exporters do: `spacingBefore` and `spacingAfter`, the first line, left
+  and right indents, custom tab stops and the line spacing (single, 1.5, double, at least, fixed,
+  proportional), from the element, its style, a conditional style or style properties. Until now
+  both wrote fixed defaults, so these settings only reached the PDF and HTML. The default tab
+  stops are 40 points apart in both, as in JasperReports (DOCX had 36, ODT the application's
+  default) (#241).
+- HTML text breaks lines where JasperReports does (its `HtmlEditorKitMarkupProcessor`, 6.20.6
+  and 7.1.1): an empty `<p>` is a line break of its own (`<p></p>` is one empty line,
+  `<p>x</p><p></p>` two lines), every `<br/>` but the last thing in the text breaks the line
+  (`x<br/><br/>` is two lines, `<br/><br/>` one), and the line breaks at the end are kept, so
+  stretching HTML texts are as tall as in JasperReports. A text that is a single line break is
+  one line high in styled and HTML markup too, as in plain text. Fixture 96 (#266).
+- The report property `net.sf.jasperreports.default.timezone` (in the template, or in a
+  `jasperreports.properties` among the resources) sets the time zone a report fills in when it is
+  given no `REPORT_TIME_ZONE`, as in JasperReports 6.20.6 and 7.1.1. It wins over `--time-zone`
+  (`Renderer::time_zone`), which stands for the machine's zone; an empty value names none, and a
+  zone Java does not know is GMT, with a warning. A parsed report keeps it as the default of a
+  hidden parameter of that name (`format::zone::DEFAULT_TIME_ZONE`), which `doctor`, `serve`'s
+  `/inspect` and the bindings leave out of the template's parameters (#265).
+- Conditional styles of parent styles apply: an element evaluates the conditional styles of its
+  style and of every parent, and those that apply are consolidated as JasperReports does (from
+  the topmost parent down, each style's own attributes and then its conditional styles, the
+  first one declared winning), so a style's own attribute still wins over a parent's
+  conditional style. Before, only the conditional styles of the element's own style applied,
+  and of two that applied the last one declared won. An element combines up to 6 conditional
+  styles (4 before); fixture 91 (#263).
+- A subreport's summary that fits the page, but not together with the subreport's column and
+  page footers, now goes alone on the next page, as in JasperReports (#260): the footers end the
+  page before, and the summary's page has no column header, column footer or page footer (with
+  `isSummaryWithPageHeaderAndFooter`, the page header above it and the page footer right under
+  it). Before, the column header was printed again above it and the column and page footers
+  under it, with `null` page totals. Such a subreport without page totals is filled again for
+  that page only. Fixture `93-subreport-summary-next-page`, identical to JasperReports 6.20.6
+  and 7.1.1.
+- A summary in a report with a last page footer goes where JasperReports puts it (#201). It stays
+  under the detail when it fits above the column footer and the last page footer, which then end
+  that page even when the summary goes on over the next pages (the page footer was printed
+  there). One that only fits above the page footer stays with the page footer, and the last page
+  footer gets a page of its own with the page and column headers. One that does not fit starts
+  the next page after the last page footer, or, where the last page footer does not fit under
+  the detail, after the page footer, the next page then having the page header and the last page
+  footer. With `isSummaryWithPageHeaderAndFooter`, the summary's pages take the page footer and
+  its last page the last page footer, on a page of its own with the page header when the summary
+  ends too low for it. Checked against JasperReports 6.20.6 and 7.1.1 with fixture
+  `92-summary-last-page-footer` and 25 variations of it.
+- Summaries with `isSummaryWithPageHeaderAndFooter` no longer print the column header and column
+  footer on the pages they go on over (only the page header and footer), and a summary that does
+  not print (`printWhenExpression` false) with `isSummaryNewPage` no longer leaves an empty page,
+  as in JasperReports 6.20.6 and 7.1.1.
+- A page that ends between a group's footer and the next group's header (the header does not
+  fit, `isStartNewPage`, `minHeightToStartNewPage`) now ends with the group that ended there, as
+  JasperReports 6.20.6 and 7.1.1 end it: texts with `evaluationTime="Group"` in the page and
+  column footers show that group (they showed the next one), and the footers' other texts its
+  values and last record (they showed the next group's first record and its variables starting
+  again) (#197).
+- A band that does not fit under the title now goes to the next page as JasperReports moves it,
+  instead of splitting there: the title counts as something on the page, as a band printed
+  before does (the page and column headers still do not). This applies to detail bands (a 230
+  point title followed by a 280 point band holding a table: page 2 on, not page 1), group
+  headers that do not fit or whose `minHeightToStartNewPage` is not left, and rows of
+  `printOrder="Horizontal"` reports. Also, a band with `splitType="Immediate"` whose first
+  element does not fit where it would start now goes to the next page whole, as in
+  JasperReports, rather than leaving an empty piece of itself on the page (#200).
 - `REPORT_LOCALE` supplied as a parameter controls number and date formatting, taking
   precedence over the renderer or CLI locale, including in nested reports (#264).
 - `migrate` looks in the parent folder for resources when a template is named from the working directory (#206).
@@ -14,6 +78,21 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 
 - Lists sliced with `subList(from, to)` can supply rows to bean and map collection data sources.
   Invalid slice bounds report the same exception kinds as Java's ArrayList (#261).
+
+- Subreports with several columns (`columnCount` 2 or more) put their rows in columns side by
+  side, as JasperReports does: a column fills down to where the page ends, then the next one
+  starts at the top, each with its column header, its column footer and its Column totals
+  starting again; the column footers print level with each other right under the content, and
+  the subreport's page footer under them. The subreport is filled a page at a time with the room
+  the report it is in has for it on each page. Before, all the rows went in one column (#259).
+- Subreports with `printOrder="Horizontal"` are filled as JasperReports fills a report across:
+  their detail bands keep their designed height (a stretching text is cut at the band's bottom,
+  rows stay level) and each column gets its column footer. Before, they were filled like
+  horizontal lists, so cells grew and rows with several detail bands came out staggered (#226).
+- Reports filled across (`printOrder="Horizontal"`) with several detail bands: a band that does
+  not fit the rest of the page goes on at the top of the next page, in the same column, the
+  record's earlier bands staying where they are and the record counted in the page it started
+  on, as JasperReports does. Before, the whole record moved to the next page.
 
 ## 1.7.0
 

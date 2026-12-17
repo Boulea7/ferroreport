@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<jasperReport xmlns="http://jasperreports.sourceforge.net/jasperreports" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:jr="http://jasperreports.sourceforge.net/jasperreports/components" name="tall-title-band-move" pageWidth="420" pageHeight="520" columnWidth="380" leftMargin="20" rightMargin="20" topMargin="20" bottomMargin="20">
+	<style name="Base" isDefault="true" fontName="DejaVu Sans" fontSize="8"/>
+	<style name="Cell" mode="Opaque" backcolor="#FFFFFF"><box><pen lineWidth="0.5" lineColor="#555555"/></box></style>
+	<style name="Head" mode="Opaque" backcolor="#D7E3EE"><box><pen lineWidth="0.5" lineColor="#555555"/></box></style>
+	<subDataset name="lines">
+		<parameter name="ORDER" class="java.lang.String"/>
+		<parameter name="CUSTOMER" class="java.lang.String"/>
+		<field name="product" class="java.lang.String"/>
+		<field name="qty" class="java.lang.Integer"/>
+	</subDataset>
+	<field name="order" class="java.lang.String"/>
+	<field name="customer" class="java.lang.String"/>
+	<field name="lines" class="java.util.List"/>
+	<title>
+		<band height="230">
+			<rectangle><reportElement mode="Opaque" x="0" y="0" width="380" height="220" backcolor="#F1F4F8"/><graphicElement><pen lineWidth="0.5"/></graphicElement></rectangle>
+			<staticText><reportElement x="12" y="12" width="356" height="24"/><textElement><font size="16" isBold="true"/></textElement><text><![CDATA[Orders of the quarter]]></text></staticText>
+			<staticText><reportElement x="12" y="44" width="356" height="160"/><textElement><font size="9"/></textElement><text><![CDATA[A title 230 points tall. The detail band after it is 280 points tall and holds a table of the same height: it does not fit in what is left of this page under the title, so it starts on the next page instead of splitting here, as in JasperReports. Its table then runs on over the pages after it.]]></text></staticText>
+		</band>
+	</title>
+	<detail>
+		<band height="280">
+			<componentElement>
+				<reportElement x="0" y="0" width="380" height="280"/>
+				<jr:table xsi:schemaLocation="http://jasperreports.sourceforge.net/jasperreports/components http://jasperreports.sourceforge.net/xsd/components.xsd">
+					<datasetRun subDataset="lines">
+						<datasetParameter name="ORDER"><datasetParameterExpression><![CDATA[$F{order}]]></datasetParameterExpression></datasetParameter>
+						<datasetParameter name="CUSTOMER"><datasetParameterExpression><![CDATA[$F{customer}]]></datasetParameterExpression></datasetParameter>
+						<dataSourceExpression><![CDATA[new net.sf.jasperreports.engine.data.JRMapCollectionDataSource($F{lines})]]></dataSourceExpression>
+					</datasetRun>
+					<jr:columnGroup width="380">
+						<jr:tableHeader style="Head" height="22">
+							<textField><reportElement x="6" y="0" width="368" height="22"/><textElement verticalAlignment="Middle"><font size="10" isBold="true"/></textElement><textFieldExpression><![CDATA[$P{ORDER} + " · " + $P{CUSTOMER}]]></textFieldExpression></textField>
+						</jr:tableHeader>
+						<jr:column width="280">
+							<jr:columnHeader style="Head" height="18"><staticText><reportElement x="6" y="0" width="268" height="18"/><textElement verticalAlignment="Middle"><font isBold="true"/></textElement><text><![CDATA[Product]]></text></staticText></jr:columnHeader>
+							<jr:detailCell style="Cell" height="18"><textField><reportElement x="6" y="0" width="268" height="18"/><textElement verticalAlignment="Middle"/><textFieldExpression><![CDATA[$F{product}]]></textFieldExpression></textField></jr:detailCell>
+						</jr:column>
+						<jr:column width="100">
+							<jr:columnHeader style="Head" height="18"><staticText><reportElement x="0" y="0" width="94" height="18"/><textElement textAlignment="Right" verticalAlignment="Middle"><font isBold="true"/></textElement><text><![CDATA[Quantity]]></text></staticText></jr:columnHeader>
+							<jr:detailCell style="Cell" height="18"><textField><reportElement x="0" y="0" width="94" height="18"/><textElement textAlignment="Right" verticalAlignment="Middle"/><textFieldExpression><![CDATA[$F{qty}]]></textFieldExpression></textField></jr:detailCell>
+						</jr:column>
+					</jr:columnGroup>
+				</jr:table>
+			</componentElement>
+		</band>
+	</detail>
+	<pageFooter>
+		<band height="20">
+			<textField><reportElement x="0" y="4" width="380" height="14"/><textElement textAlignment="Right"/><textFieldExpression><![CDATA["Page " + $V{PAGE_NUMBER}]]></textFieldExpression></textField>
+		</band>
+	</pageFooter>
+</jasperReport>

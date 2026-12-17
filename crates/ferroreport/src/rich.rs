@@ -388,6 +388,87 @@ pub fn parse(src: &str, base: &RunStyle, markup: Markup) -> StyledText {
     }
 }
 
+/// Where HTML text breaks lines, as JasperReports' `HtmlEditorKitMarkupProcessor` breaks the
+/// paragraphs Swing's `HTMLDocument` makes of it (6.20.6 and 7.1.1). A paragraph is a `<p>`, a
+/// `<div>`'s content, a list item, or the text between them, and holds leaves: runs of text
+/// and `<br>`s. Text that follows a paragraph starts a new line, unless it is the first text
+/// or a `<br>` or a list came just before; a `<br>` breaks the line, except the last leaf of
+/// the whole text, and breaks it once more when it opens a paragraph after text, as text does;
+/// a `<p>` with no leaves is a line break of its own (`<p></p>`, `<p>x</p><p></p>`).
+#[derive(Default)]
+struct Flow {
+    /// Some text came (`!isFirstContentTag`).
+    started: bool,
+    /// A paragraph started since the last leaf (`breaksFlow`).
+    breaks: bool,
+    /// A `<br>` or a list came since the last text (`suppressBreaksFlow`).
+    suppress: bool,
+    /// The leaves of the current paragraph.
+    leaves: usize,
+    /// The current paragraph is a `<p>`.
+    open_p: bool,
+}
+
+impl Flow {
+    /// A run of text: whether a line break comes before it.
+    fn content(&mut self) -> bool {
+        let new_line = self.started && self.breaks && !self.suppress;
+        self.started = true;
+        self.breaks = false;
+        self.suppress = false;
+        self.leaves += 1;
+        new_line
+    }
+
+    /// A `<br>`, `last` when nothing follows it: how many line breaks it makes.
+    fn br(&mut self, last: bool) -> usize {
+        let before = usize::from(self.started && self.breaks && !self.suppress && self.leaves == 0);
+        self.breaks = false;
+        self.suppress = true;
+        self.leaves += 1;
+        before + usize::from(!last)
+    }
+
+    /// A paragraph ends (a block starts or ends; `list` for a list or list item): whether it
+    /// was an empty `<p>`, which makes a line break.
+    fn block(&mut self, list: bool) -> bool {
+        let empty = self.open_p && self.leaves == 0;
+        self.open_p = false;
+        self.leaves = 0;
+        self.breaks = true;
+        self.suppress |= list;
+        empty
+    }
+}
+
+/// Whether HTML that follows a `<br>` has a leaf or starts a paragraph (text that is not white
+/// space, a `<br>`, a block): if not, the `<br>` is the last leaf.
+fn more_content(rest: &str) -> bool {
+    let mut rest = rest;
+    while !rest.is_empty() {
+        if rest.starts_with('<') {
+            let Some(end) = rest.find('>') else { return true };
+            let tag = &rest[..=end];
+            rest = &rest[end + 1..];
+            if tag.starts_with("<!") || tag.starts_with("<?") {
+                continue;
+            }
+            if let Some(t) = parse_tag(tag) {
+                if !t.closing && matches!(t.name.as_str(), "br" | "p" | "div" | "ul" | "ol" | "li") {
+                    return true;
+                }
+            }
+        } else {
+            let end = rest.find('<').unwrap_or(rest.len());
+            if decode_text(&rest[..end]).chars().any(|c| !c.is_whitespace() || c == '\u{A0}') {
+                return true;
+            }
+            rest = &rest[end..];
+        }
+    }
+    false
+}
+
 fn parse_markup(src: &str, base: &RunStyle, markup: Markup) -> Option<StyledText> {
     let html = markup == Markup::Html;
     let mut text = String::new();
@@ -410,6 +491,14 @@ fn parse_markup(src: &str, base: &RunStyle, markup: Markup) -> Option<StyledText
     // Open HTML lists: ordered, and the number of their next item.
     let mut lists: Vec<(bool, u32)> = Vec::new();
     let mut paras: Vec<Para> = Vec::new();
+    // Where HTML puts line breaks, as JasperReports does (HtmlEditorKitMarkupProcessor, over
+    // the paragraphs Swing's HTMLDocument makes of the HTML): see `Flow`.
+    let mut flow = Flow::default();
+    // The end of the text JasperReports keeps: what comes after it is trailing white space,
+    // or the line break that ends a list, which are not shown.
+    let mut kept = 0;
+    // Where the line break that ends the last list item ends.
+    let mut list_end: Option<usize> = None;
     while !rest.is_empty() {
         let (chunk, tag) = match rest.find('<') {
             Some(0) => {
@@ -446,6 +535,16 @@ fn parse_markup(src: &str, base: &RunStyle, markup: Markup) -> Option<StyledText
                     }
                 }
                 decoded = collapsed;
+                if decoded.is_empty() {
+                    continue;
+                }
+                // Text in a paragraph after the one before starts on a line of its own.
+                if flow.content() {
+                    push_text(&mut text, &mut runs, "\n", &style);
+                }
+                push_text(&mut text, &mut runs, &decoded, &style);
+                kept = text.trim_end_matches(' ').len();
+                continue;
             }
             push_text(&mut text, &mut runs, &decoded, &style);
             continue;
@@ -464,18 +563,37 @@ fn parse_markup(src: &str, base: &RunStyle, markup: Markup) -> Option<StyledText
         };
         let indent = LIST_INDENT * lists.len() as f32;
         match (t.name.as_str(), t.closing) {
-            ("br", _) => {
-                line_break(&mut text, &mut runs, &style);
-                if html && !lists.is_empty() {
+            ("br", _) if html => {
+                for _ in 0..flow.br(!more_content(rest)) {
+                    line_break(&mut text, &mut runs, &style);
+                    kept = text.len();
+                }
+                if !lists.is_empty() {
                     // A line break inside a list item keeps its indent.
                     paras.push(Para { start: text.len(), indent, marker: None });
                 }
                 last_space = true;
                 continue;
             }
-            ("p" | "div" | "li" | "ul" | "ol", true) if html => {
+            ("br", _) => {
+                line_break(&mut text, &mut runs, &style);
+                continue;
+            }
+            ("p" | "div", true) if html => {
+                if flow.block(false) {
+                    line_break(&mut text, &mut runs, &style);
+                    kept = text.len();
+                }
+                last_space = true;
+            }
+            ("li" | "ul" | "ol", true) if html => {
+                if flow.block(true) {
+                    line_break(&mut text, &mut runs, &style);
+                    kept = text.len();
+                }
                 if !text.ends_with('\n') && !text.is_empty() {
                     line_break(&mut text, &mut runs, &style);
+                    list_end = Some(text.len());
                 }
                 if matches!(t.name.as_str(), "ul" | "ol") {
                     lists.pop();
@@ -506,6 +624,10 @@ fn parse_markup(src: &str, base: &RunStyle, markup: Markup) -> Option<StyledText
             "sup" => style.script = Script::Super,
             "sub" => style.script = Script::Sub,
             "ul" | "ol" if html => {
+                if flow.block(true) {
+                    line_break(&mut text, &mut runs, &style);
+                    kept = text.len();
+                }
                 if !text.is_empty() && !text.ends_with('\n') {
                     line_break(&mut text, &mut runs, &style);
                 }
@@ -513,6 +635,10 @@ fn parse_markup(src: &str, base: &RunStyle, markup: Markup) -> Option<StyledText
                 last_space = true;
             }
             "li" => {
+                if html && flow.block(true) {
+                    line_break(&mut text, &mut runs, &style);
+                    kept = text.len();
+                }
                 if !text.is_empty() && !text.ends_with('\n') {
                     line_break(&mut text, &mut runs, &style);
                 }
@@ -532,8 +658,12 @@ fn parse_markup(src: &str, base: &RunStyle, markup: Markup) -> Option<StyledText
                 }
                 last_space = true;
             }
-            "p" | "div" if html && !text.is_empty() && !text.ends_with('\n') => {
-                line_break(&mut text, &mut runs, &style);
+            "p" | "div" if html => {
+                if flow.block(false) {
+                    line_break(&mut text, &mut runs, &style);
+                    kept = text.len();
+                }
+                flow.open_p = t.name == "p" && !t.self_closing;
                 last_space = true;
             }
             "style" | "font" => {
@@ -569,8 +699,18 @@ fn parse_markup(src: &str, base: &RunStyle, markup: Markup) -> Option<StyledText
         return None;
     }
     if html {
-        // Leading and trailing white space of an HTML body are not shown.
-        let trimmed_end = text.trim_end_matches([' ', '\n']).len();
+        if flow.block(false) {
+            push_text(&mut text, &mut runs, "\n", &style);
+            kept = text.len();
+        }
+        // Trailing white space of an HTML body is not shown, nor the line break that ends a
+        // list; the line breaks JasperReports keeps stay. One line break after a list at the
+        // end is one line in JasperReports, as at the end of a list item: it ends the list.
+        if list_end.is_some_and(|end| kept == end + 1 && text[end..kept] == *"\n") {
+            kept -= 1;
+        }
+        let kept = kept.min(text.len());
+        let trimmed_end = kept + text[kept..].trim_end_matches([' ', '\n']).len();
         text.truncate(trimmed_end);
         runs.retain_mut(|r| {
             r.end = r.end.min(trimmed_end);
@@ -1143,7 +1283,15 @@ pub fn layout(
                 color: st_.color,
                 underline: false,
                 strike: false,
-                lines: vec![PrintLine { text: marker.clone(), x: mx, baseline, width: w, word_spacing: 0.0, shaped: None }],
+                lines: vec![PrintLine {
+                    text: marker.clone(),
+                    x: mx,
+                    baseline,
+                    width: w,
+                    word_spacing: 0.0,
+                    shaped: None,
+                    paragraph: None,
+                }],
                 standard: fonts.standard(&st_.font, marker),
                 halign: HAlign::Left,
             }));
@@ -1190,6 +1338,7 @@ pub fn layout(
                     width: seg_w,
                     word_spacing,
                     shaped: shaped.map(|s| s.0),
+                    paragraph: None,
                 }],
                 standard: if complex { None } else { fonts.standard(&r.style.font, seg) },
                 halign: HAlign::Left,
@@ -1317,7 +1466,15 @@ fn layout_tabbed(
                 color: st_.color,
                 underline: false,
                 strike: false,
-                lines: vec![PrintLine { text: marker.clone(), x: mx, baseline, width: mw, word_spacing: 0.0, shaped: None }],
+                lines: vec![PrintLine {
+                    text: marker.clone(),
+                    x: mx,
+                    baseline,
+                    width: mw,
+                    word_spacing: 0.0,
+                    shaped: None,
+                    paragraph: None,
+                }],
                 standard: fonts.standard(&st_.font, marker),
                 halign: HAlign::Left,
             }));
@@ -1387,6 +1544,7 @@ fn layout_tabbed(
                         width,
                         word_spacing,
                         shaped: shaped.map(|s| s.0),
+                        paragraph: None,
                     }],
                     standard: if complex { None } else { fonts.standard(&r.style.font, piece) },
                     halign: HAlign::Left,
@@ -1482,6 +1640,51 @@ mod tests {
         assert!(st.runs[0].style.font.bold);
         let x = st.runs.iter().find(|r| &st.text[r.start..r.end] == "x").unwrap();
         assert_eq!(x.style.font.size, 14.0);
+    }
+
+    /// Empty paragraphs and line breaks, as JasperReports 6.20.6 reads them
+    /// (`HtmlEditorKitMarkupProcessor.convert`, then the text of the styled text).
+    #[test]
+    fn html_line_breaks_are_jasperreports() {
+        for (html, text) in [
+            ("<p></p>", "\n"),
+            ("<p></p>x", "\nx"),
+            ("x<p></p>", "x\n"),
+            ("<p>x</p><p></p>", "x\n"),
+            ("<p>x</p><p></p><p>y</p>", "x\n\ny"),
+            ("<p>x</p><p>y</p>", "x\ny"),
+            ("<p></p><p></p>x", "\n\nx"),
+            ("x<p></p><p></p>y", "x\n\n\ny"),
+            ("<p> </p><p><b></b></p>x", "\n\nx"),
+            ("<div><p></p></div>x", "\nx"),
+            ("<p>a<p>b", "a\nb"),
+            ("a<p>", "a\n"),
+            ("<p>x<p><p>y", "x\n\ny"),
+            ("<br/>", ""),
+            ("<br/><br/>", "\n"),
+            ("x<br/>", "x"),
+            ("x<br/> ", "x"),
+            ("x<br/><br/>", "x\n"),
+            ("x<br/><br/><br/>", "x\n\n"),
+            ("x<br/><br/>y", "x\n\ny"),
+            ("<br/><br/>x", "\n\nx"),
+            ("<b>x<br/></b><br/>", "x\n"),
+            ("<p>x<br/></p><p>y</p>", "x\ny"),
+            ("<p>x<br/><br/></p>", "x\n"),
+            ("<p>x<br/></p><p></p>", "x\n\n"),
+            ("<p><br/></p>", ""),
+            ("<p><br/></p>x", "\nx"),
+            ("<p>a</p><br/><p>b</p>", "a\n\nb"),
+            ("<p></p><br/>x", "\n\nx"),
+            ("x<br/><p></p>y", "x\n\ny"),
+            ("<div>x</div><div></div>", "x"),
+            ("x<div></div>y", "x\ny"),
+            ("<div>x<br/><br/></div>y", "x\n\ny"),
+            ("x<br/>&nbsp;", "x\n\u{A0}"),
+            ("x<p></p>&nbsp;", "x\n\n\u{A0}"),
+        ] {
+            assert_eq!(parse(html, &base(), Markup::Html).text, text, "{html}");
+        }
     }
 
     #[test]

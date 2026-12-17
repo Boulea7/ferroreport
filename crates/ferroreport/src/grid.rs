@@ -23,6 +23,8 @@ pub(crate) struct Node<'a> {
     pub w: i32,
     pub h: i32,
     pub what: What<'a>,
+    /// A text's paragraph properties, when it has any ([`crate::print::text_paragraph`]).
+    pub paragraph: Option<&'a crate::paragraph::TextParagraph>,
 }
 
 #[derive(Debug)]
@@ -59,14 +61,28 @@ pub(crate) fn nodes(items: &[PrintItem]) -> Vec<Node<'_>> {
     while i < items.len() {
         match &items[i] {
             PrintItem::Cell(c, _) => {
-                out.push(Node { x: r(c.x), y: r(c.y), w: r(c.w), h: r(c.h), what: What::Text(c) });
+                out.push(Node {
+                    x: r(c.x),
+                    y: r(c.y),
+                    w: r(c.w),
+                    h: r(c.h),
+                    what: What::Text(c),
+                    paragraph: crate::print::text_paragraph(&items[i]).map(|p| &**p),
+                });
                 i += 1;
             }
             PrintItem::Element(e) => {
                 let end = (i + 1 + e.len).min(items.len());
                 let children = if matches!(e.shape, Shape::Frame) { nodes(&items[i + 1..end]) } else { Vec::new() };
                 let drawn = &items[i + 1..end];
-                out.push(Node { x: r(e.x), y: r(e.y), w: r(e.w), h: r(e.h), what: What::Shape(e, children, drawn) });
+                out.push(Node {
+                    x: r(e.x),
+                    y: r(e.y),
+                    w: r(e.w),
+                    h: r(e.h),
+                    what: What::Shape(e, children, drawn),
+                    paragraph: None,
+                });
                 i = end;
             }
             _ => i += 1,

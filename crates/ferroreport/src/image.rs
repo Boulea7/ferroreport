@@ -67,6 +67,8 @@ pub struct ImageStore {
     /// What is left of filled content cut on a page, by the stand-in an element holds for it,
     /// while it is in use.
     pub(crate) rests: Vec<(std::sync::Weak<Vec<crate::print::Segment>>, crate::fill::ContentRest)>,
+    /// Filled subreport content filled again a page at a time as it is cut, while it is in use.
+    pub(crate) paged: Vec<(std::sync::Weak<Vec<crate::print::Segment>>, crate::fill::Paged)>,
 }
 
 impl ImageStore {

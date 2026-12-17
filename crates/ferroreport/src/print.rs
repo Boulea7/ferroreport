@@ -23,6 +23,9 @@ pub struct PrintLine {
     /// The line as shaped glyphs in visual order, for text that is right to left or in a
     /// script that needs shaping (`None`: one glyph per character, left to right).
     pub shaped: Option<Arc<crate::shape::ShapedLine>>,
+    /// On the first line of a text element: the paragraph properties the DOCX and ODT
+    /// exporters write for it, when it has any (see [`text_paragraph`]).
+    pub(crate) paragraph: Option<Arc<crate::paragraph::TextParagraph>>,
 }
 
 #[derive(Debug, Clone)]
@@ -264,6 +267,38 @@ pub(crate) fn is_page_size(info: &LinkInfo) -> bool {
     info.anchor.as_deref() == Some(PAGE_SIZE)
 }
 
+/// The paragraph properties of the text element `item` draws (a [`PrintItem::Cell`] or what is
+/// inside one), kept on the first line it prints: its paragraph settings and line spacing, when
+/// it has either.
+pub(crate) fn text_paragraph(item: &PrintItem) -> Option<&Arc<crate::paragraph::TextParagraph>> {
+    match item {
+        PrintItem::Text(t) => t.lines.first().and_then(|l| l.paragraph.as_ref()),
+        PrintItem::Cell(_, inner) => text_paragraph(inner),
+        PrintItem::Group(items) | PrintItem::Transform(_, items) | PrintItem::Paragraphs(_, items) => {
+            items.iter().find_map(text_paragraph)
+        }
+        _ => None,
+    }
+}
+
+/// Keeps `p` on the first line `item` prints (see [`text_paragraph`]).
+pub(crate) fn set_text_paragraph(item: &mut PrintItem, p: &Arc<crate::paragraph::TextParagraph>) -> bool {
+    match item {
+        PrintItem::Text(t) => match t.lines.first_mut() {
+            Some(line) => {
+                line.paragraph = Some(p.clone());
+                true
+            }
+            None => false,
+        },
+        PrintItem::Cell(_, inner) => set_text_paragraph(inner, p),
+        PrintItem::Group(items) | PrintItem::Transform(_, items) | PrintItem::Paragraphs(_, items) => {
+            items.iter_mut().any(|i| set_text_paragraph(i, p))
+        }
+        _ => false,
+    }
+}
+
 /// The item that gives its page the size `w` by `h` ([`PAGE_SIZE`]).
 pub(crate) fn page_size_item(w: f32, h: f32) -> PrintItem {
     PrintItem::Link(Arc::new(LinkInfo {
@@ -313,7 +348,9 @@ pub struct Segment {
     /// The page footer, under the column footer when there is one, for pages the content
     /// continues past: not part of the flow, printed after the last band that fits on each
     /// such page. When there are several, a page takes the last one given before the band it
-    /// is cut before (the values at that point), or else the last one of all.
+    /// is cut before (the values at that point), or else the last one of all. An empty segment
+    /// that is both `header` and `footer` marks where a page of a subreport's summary alone
+    /// starts when the content is cut right there: no headers are printed again on that page.
     pub footer: bool,
 }
 

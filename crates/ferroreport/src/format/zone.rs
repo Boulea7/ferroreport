@@ -78,6 +78,25 @@ impl std::fmt::Debug for Rules {
     }
 }
 
+/// The report property that names the time zone a report fills in when it is given no
+/// `REPORT_TIME_ZONE` (JasperReports' `JRFiller.PROPERTY_DEFAULT_TIMEZONE`), read from the
+/// template or from a `jasperreports.properties` among the resources. It wins over the zone of
+/// [`crate::Renderer::time_zone`] (`--time-zone`), which stands for the machine's.
+///
+/// Since [`crate::model::Report`] has no place for it in 1.x, a parsed report keeps it as the
+/// default of a hidden parameter of this name. Tools that list a report's parameters leave it
+/// out, as they leave out [`crate::text::HYPHENATE`] and [`crate::text::PARAGRAPHS`].
+pub const DEFAULT_TIME_ZONE: &str = "net.sf.jasperreports.default.timezone";
+
+/// The time zone `report`'s template names ([`DEFAULT_TIME_ZONE`]), if it names one.
+pub(crate) fn report_default(report: &crate::model::Report) -> Option<&str> {
+    let p = report.parameters.iter().find(|p| p.name == DEFAULT_TIME_ZONE)?;
+    match &p.default {
+        Some(crate::expr::Expr::Lit(crate::value::Value::Str(id))) => Some(id),
+        _ => None,
+    }
+}
+
 thread_local! {
     static CURRENT: Cell<TimeZone> = const { Cell::new(TimeZone::UTC) };
 }
