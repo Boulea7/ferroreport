@@ -49,7 +49,7 @@ pub(super) fn master_pages(params: &HashMap<String, Value>) -> Option<(i32, i32)
 }
 
 /// Whether a report is a book: some of its sections hold parts.
-pub(super) fn is_book(report: &Report) -> bool {
+pub(crate) fn is_book(report: &Report) -> bool {
     sections(report).any(|b| b.elements.iter().any(|e| settings(e).is_some()))
 }
 
@@ -161,6 +161,8 @@ struct Page {
     size: (f32, f32),
     /// The part filling it came from, counted in the order parts are filled.
     fill: usize,
+    /// The sheet name, carried by the first page of this part.
+    part_name: Option<String>,
 }
 
 /// A piece of the document filled so far (`FilledPrintPart`).
@@ -355,8 +357,9 @@ pub(super) fn fill(
     let pages = pages
         .into_iter()
         .map(|mut p| {
-            if p.size != size {
-                p.page.items.insert(0, page_size_item(p.size.0, p.size.1));
+            let override_size = (p.size != size).then_some(p.size);
+            if override_size.is_some() || p.part_name.is_some() {
+                p.page.items.insert(0, page_size_item(override_size, p.part_name));
             }
             p.page
         })
@@ -497,6 +500,11 @@ fn fill_part(f: &mut Filler, run: &mut Run, el: &Element, settings: &Settings, m
     if is_book(&part) {
         return Err(Error::Unsupported(format!("part `{location}`: a part whose report is a book itself")));
     }
+    let mut part_name =
+        Some(match el.link.as_ref().and_then(|link| link.anchor_name.as_ref()).map(|name| value(f, name)).transpose()? {
+            Some(Value::Str(name)) if !name.trim().is_empty() => name.to_string(),
+            _ => part.name.clone(),
+        });
     let mut params = HashMap::new();
     if let Some(e) = &sr.parameters_map {
         if let Value::Json(map) = value(f, e)? {
@@ -582,7 +590,7 @@ fn fill_part(f: &mut Filler, run: &mut Run, el: &Element, settings: &Settings, m
         f.apply_return(i, calculation, value);
     }
     let size = (doc.page_width, doc.page_height);
-    Ok(doc.pages.into_iter().map(|page| Page { page, size, fill }).collect())
+    Ok(doc.pages.into_iter().map(|page| Page { page, size, fill, part_name: part_name.take() }).collect())
 }
 
 /// Whether a report prints `MASTER_CURRENT_PAGE` or `MASTER_TOTAL_PAGES` itself.

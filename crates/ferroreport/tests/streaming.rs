@@ -1,10 +1,12 @@
 //! Streaming renders must give the same documents as rendering in memory, hand pages over
 //! while rows are still arriving, and stop at the limits set for them.
 
+use ferroreport::print::{PrintDocument, PrintItem};
 use ferroreport::{Format, JsonRows, Limits, Renderer, RowIter};
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 
 fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures").join(name)
@@ -35,12 +37,17 @@ impl Loaded {
     }
 
     fn in_memory(&self, format: Format) -> Vec<u8> {
+        let (r, doc) = self.fill();
+        r.export(&doc, format).unwrap()
+    }
+
+    fn fill(&self) -> (Renderer, PrintDocument) {
         let rows = serde_json::from_str(&self.data).unwrap();
         let records = ferroreport::data::records_from_json(&self.report, &rows).unwrap();
         let params = ferroreport::params_from_json(&self.report, &self.params).unwrap();
         let mut r = self.renderer();
         let doc = r.fill(&self.report, &records, params).unwrap();
-        r.export(&doc, format).unwrap()
+        (r, doc)
     }
 
     fn streamed(&self, format: Format) -> (Vec<u8>, ferroreport::FillStats) {
@@ -322,6 +329,107 @@ fn unzip(zip: &[u8]) -> Vec<(String, Vec<u8>)> {
         at += 46 + name_len;
     }
     files
+}
+
+fn package_xml<'a>(package: &'a [(String, Vec<u8>)], member: &str) -> &'a str {
+    let xml = &package.iter().find(|(name, _)| name == member).unwrap().1;
+    std::str::from_utf8(xml).unwrap()
+}
+
+fn spreadsheet_tabs(package: &[(String, Vec<u8>)], format: Format) -> Vec<&str> {
+    let (member, element, attribute) = if format == Format::Xlsx {
+        ("xl/workbook.xml", "<sheet ", "name")
+    } else {
+        ("content.xml", "<table:table ", "table:name")
+    };
+    let attr = format!("{attribute}=\"");
+    package_xml(package, member)
+        .split(element)
+        .skip(1)
+        .map(|entry| entry.split_once(&attr).unwrap().1.split('"').next().unwrap())
+        .collect()
+}
+
+#[test]
+fn report_book_spreadsheets_keep_the_parts_in_sheet_order() {
+    let book = load("79-report-book");
+    let tabs = ["Contents", "Cover", "Building", "Installations", "Summary"];
+    for format in [Format::Xlsx, Format::Ods] {
+        let mut out = Vec::new();
+        let mut rows = || Ok(Box::new(JsonRows::new(&book.report, book.data.as_bytes())) as RowIter<'_>);
+        let stats = book.renderer().render_rows_to(&book.report, &mut rows, Default::default(), format, &mut out).unwrap();
+        assert_eq!(stats.pages, 6);
+        assert_eq!(spreadsheet_tabs(&unzip(&out), format), tabs, "{format:?}");
+    }
+}
+
+#[test]
+fn report_book_spreadsheets_preserve_unmarked_prefix_pages() {
+    let (renderer, mut book) = load("79-report-book").fill();
+    let (_, invoice) = load("02-invoice").fill();
+    let mut sliced = book.clone();
+    sliced.pages.drain(..3);
+    book.pages.insert(0, invoice.pages[0].clone());
+
+    for format in [Format::Xlsx, Format::Ods] {
+        let package = unzip(&renderer.export(&book, format).unwrap());
+        assert_eq!(
+            spreadsheet_tabs(&package, format),
+            ["ReportBook", "Contents", "Cover", "Building", "Installations", "Summary"],
+            "{format:?}",
+        );
+        let cover = if format == Format::Xlsx {
+            package_xml(&package, "xl/worksheets/sheet1.xml")
+        } else {
+            package_xml(&package, "content.xml").split("<table:table ").nth(1).unwrap()
+        };
+        assert!(cover.contains("F-2026-00187"), "{format:?}: lost the prepended invoice page");
+
+        let package = unzip(&renderer.export(&sliced, format).unwrap());
+        assert_eq!(spreadsheet_tabs(&package, format), ["ReportBook", "Installations", "Summary"], "{format:?}");
+        if format == Format::Xlsx {
+            let workbook = package_xml(&package, "xl/workbook.xml");
+            assert!(workbook.contains(r#""JR_PAGE_ANCHOR_0_1">'ReportBook'!$A$1"#));
+            assert!(workbook.contains(r#""JR_PAGE_ANCHOR_0_2">'Installations'!$A$1"#));
+        } else {
+            let workbook = package_xml(&package, "content.xml");
+            assert!(workbook.contains(r#""JR_PAGE_ANCHOR_0_1" table:base-cell-address="$&apos;ReportBook&apos;.$A$1"#));
+            assert!(workbook.contains(r#""JR_PAGE_ANCHOR_0_2" table:base-cell-address="$&apos;Installations&apos;.$A$1"#));
+        }
+    }
+}
+
+#[test]
+fn report_book_spreadsheets_normalize_names_before_checking_uniqueness() {
+    let (renderer, mut book) = load("79-report-book").fill();
+    let template = book.pages[0].clone();
+    let long = "abcdefghijklmnopqrstuvwxyz'ABCD";
+    let names = ["North\tEast", "North East", "'North East'", "Route\u{1}\u{85}", "route", "\u{a0}", "Sheet1", long, long];
+    book.pages = names
+        .into_iter()
+        .map(|name| {
+            let mut page = template.clone();
+            let PrintItem::Link(marker) = &mut page.items[0] else { panic!("missing part marker") };
+            Arc::make_mut(marker).tooltip = Some(name.to_owned());
+            page
+        })
+        .collect();
+
+    let expected = [
+        "North East",
+        "North East (2)",
+        "North East (3)",
+        "Route",
+        "route (2)",
+        "Sheet1",
+        "Sheet1 (2)",
+        "abcdefghijklmnopqrstuvwxyz&apos;ABCD",
+        "abcdefghijklmnopqrstuvwxyz (2)",
+    ];
+    for format in [Format::Xlsx, Format::Ods] {
+        let package = unzip(&renderer.export(&book, format).unwrap());
+        assert_eq!(spreadsheet_tabs(&package, format), expected, "{format:?}");
+    }
 }
 
 /// A workbook too large to keep is made in two passes over its rows, and comes out the same

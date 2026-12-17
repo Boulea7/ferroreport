@@ -6,6 +6,7 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 
 ## Unreleased
 
+- XLSX and ODS export report books with one named sheet per part (#238).
 - Reports use `net.sf.jasperreports.default.locale` from the template or a `jasperreports.properties`
   among the resources when no `REPORT_LOCALE` is given, ahead of `--locale` (#282).
 - `$P{REPORT_TIME_ZONE}.getID()` now returns the zone ID, with custom GMT offsets
