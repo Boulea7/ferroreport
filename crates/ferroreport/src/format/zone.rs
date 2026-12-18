@@ -153,6 +153,9 @@ impl TimeZone {
         let id = id.trim();
         Some(match Self::parse(id)?.0 {
             Kind::Fixed { seconds, names: None } => gmt_offset(seconds / 60, id.starts_with("GMT-")),
+            // `GMT+0`/`GMT-0` resolve to named zones (jiff bundles them), so they skip the
+            // `Fixed` normalization above. Java 21 normalizes them to `GMT+00:00`/`GMT-00:00`.
+            Kind::Named { names: None, .. } if id == "GMT+0" || id == "GMT-0" => gmt_offset(0, id.starts_with("GMT-")),
             _ => id.to_string(),
         })
     }

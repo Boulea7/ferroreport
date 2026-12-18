@@ -117,6 +117,8 @@ fn report_time_zone_get_id() {
         ("GMT+5:30", "GMT+05:30"),
         ("GMT+0530", "GMT+05:30"),
         ("GMT-00:00", "GMT-00:00"),
+        ("GMT+0", "GMT+00:00"),
+        ("GMT-0", "GMT-00:00"),
     ] {
         assert_eq!(render(&report, "en_US", json!([{}]), json!({ "REPORT_TIME_ZONE": zone })), [expected], "{zone}");
     }
