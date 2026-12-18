@@ -4,6 +4,10 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 [semantic versioning](https://semver.org); what that covers is in the README under
 [Stability](README.md#stability).
 
+## Unreleased
+
+- `$P{REPORT_TIME_ZONE}.getID()` writes `GMT+0` as `GMT+00:00` and `GMT-0` as `GMT-00:00`, as Java does (#291).
+
 ## 1.8.0
 
 Subreports laid out in columns and across, as JasperReports lays them out; summaries placed as
