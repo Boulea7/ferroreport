@@ -8,6 +8,19 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 
 - XLSX and ODS match JasperReports 6.20.6's report-book print setup and name only each part's
   first page, while keeping local links to later pages working (#292).
+
+## 1.8.0
+
+Subreports laid out in columns and across, as JasperReports lays them out; summaries placed as
+JasperReports places them with a last page footer and in subreports; page footers that show the
+group that ended on the page; bands that move under a tall title instead of splitting; the
+conditional styles of parent styles; the `default.timezone` and `default.locale` properties,
+`REPORT_LOCALE` as a parameter and `$P{REPORT_TIME_ZONE}.getID()`; HTML line breaks as
+JasperReports breaks them; paragraph spacing, indents, tab stops and line spacing in DOCX and ODT;
+one XLSX and ODS sheet per report book part; and three `migrate` fixes. Eight of these came from
+community pull requests, by four contributors. Every fixture and example of 1.7.0 renders as
+before.
+
 - XLSX and ODS export report books with one named sheet per part (#238).
 - Reports use `net.sf.jasperreports.default.locale` from the template or a `jasperreports.properties`
   among the resources when no `REPORT_LOCALE` is given, ahead of `--locale` (#282).
@@ -81,12 +94,11 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 - `REPORT_LOCALE` supplied as a parameter controls number and date formatting, taking
   precedence over the renderer or CLI locale, including in nested reports (#264).
 - `migrate` looks in the parent folder for resources when a template is named from the working directory (#206).
-
-- Migration reports unsupported quoted template imports instead of writing invalid JRXML (#204).
-
+- Quoted template imports that name neither a `.ferro` nor a `.jrtx` file are rejected with their
+  line number, by `migrate` (which wrote invalid JRXML for them) and by `render` (which ignored
+  them, so their styles never loaded) (#204).
 - Lists sliced with `subList(from, to)` can supply rows to bean and map collection data sources.
   Invalid slice bounds report the same exception kinds as Java's ArrayList (#261).
-
 - Subreports with several columns (`columnCount` 2 or more) put their rows in columns side by
   side, as JasperReports does: a column fills down to where the page ends, then the next one
   starts at the top, each with its column header, its column footer and its Column totals

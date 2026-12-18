@@ -5,7 +5,7 @@
 
   <groupId>io.github.cristianencarnacion</groupId>
   <artifactId>ferroreport</artifactId>
-  <version>1.7.0</version>
+  <version>1.8.0</version>
   <packaging>jar</packaging>
 
   <name>ferroreport</name>
@@ -102,6 +102,8 @@
               <publishingServerId>central</publishingServerId>
               <autoPublish>true</autoPublish>
               <waitUntil>published</waitUntil>
+              <!-- Central sometimes takes over the default 30 minutes to publish; wait up to 2 hours. -->
+              <waitMaxTime>7200</waitMaxTime>
             </configuration>
           </plugin>
         </plugins>
