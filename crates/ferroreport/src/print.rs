@@ -246,13 +246,21 @@ pub struct PrintPage {
 /// another size or orientation): the link's `w` and `h` are the page's width and height. It
 /// is the first item of its page. PDF gives the page that size; spreadsheet exporters also
 /// read the optional part name from its tooltip on the first page of a report-book part.
-/// A part marker without a page-size override has both dimensions zero.
+/// A part marker without a page-size override has both dimensions zero. The marker's x
+/// records its print orientation: 1 for landscape, -1 for portrait, 0 when unspecified.
 pub const PAGE_SIZE: &str = "\u{0}PageSize";
 
 impl PrintPage {
     /// The width and height of this page when they are not its document's (see [`PAGE_SIZE`]).
     pub fn size(&self) -> Option<(f32, f32)> {
         page_size(&self.items)
+    }
+
+    pub(crate) fn landscape(&self) -> Option<bool> {
+        match self.items.first() {
+            Some(PrintItem::Link(info)) if is_page_size(info) && info.x != 0.0 => Some(info.x > 0.0),
+            _ => None,
+        }
     }
 
     pub(crate) fn part_name(&self) -> Option<&str> {
@@ -311,10 +319,10 @@ pub(crate) fn set_text_paragraph(item: &mut PrintItem, p: &Arc<crate::paragraph:
 }
 
 /// The item that gives its page the size `w` by `h` ([`PAGE_SIZE`]).
-pub(crate) fn page_size_item(size: Option<(f32, f32)>, part_name: Option<String>) -> PrintItem {
+pub(crate) fn page_size_item(size: Option<(f32, f32)>, landscape: bool, part_name: Option<String>) -> PrintItem {
     let (w, h) = size.unwrap_or_default();
     PrintItem::Link(Arc::new(LinkInfo {
-        x: 0.0,
+        x: if landscape { 1.0 } else { -1.0 },
         y: 0.0,
         w,
         h,

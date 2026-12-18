@@ -105,8 +105,6 @@ impl crate::fill::PageSink for FirstPass {
 pub struct XlsxStream<W: std::io::Write> {
     zip: crate::zip::ZipStream<W>,
     index: usize,
-    /// Book sheets share the document-wide page numbers for links.
-    page_offset: Option<usize>,
     xcuts: grid::Cuts,
     names: Vec<String>,
     height: i32,
@@ -157,7 +155,7 @@ impl<W: std::io::Write> XlsxStream<W> {
         landscape: bool,
         options: XlsxOptions,
     ) -> crate::Result<XlsxStream<W>> {
-        Self::start(workbook_zip(out, 1)?, columns, name, (page_width, page_height, landscape), options, Styles::new(), (1, None))
+        Self::start(workbook_zip(out, 1)?, columns, name, (page_width, page_height, landscape), options, Styles::new(), 1)
     }
 
     fn start(
@@ -167,7 +165,7 @@ impl<W: std::io::Write> XlsxStream<W> {
         (page_width, page_height, landscape): (f32, f32, bool),
         options: XlsxOptions,
         styles: Styles,
-        (index, page_offset): (usize, Option<usize>),
+        index: usize,
     ) -> crate::Result<Self> {
         let width = page_width.round() as i32;
         let height = page_height.round() as i32;
@@ -204,7 +202,6 @@ impl<W: std::io::Write> XlsxStream<W> {
         Ok(XlsxStream {
             zip,
             index,
-            page_offset,
             names: (0..xcuts.spans()).map(column_name).collect(),
             xcuts,
             height,
@@ -225,6 +222,10 @@ impl<W: std::io::Write> XlsxStream<W> {
 
     /// Writes the rows of one page.
     pub fn add(&mut self, items: &[PrintItem], fonts: &FontSet) -> crate::Result<()> {
+        self.add_page(items, fonts, None)
+    }
+
+    fn add_page(&mut self, items: &[PrintItem], fonts: &FontSet, book_links: Option<&BookPageLinks>) -> crate::Result<()> {
         let nodes = grid::nodes(items);
         let g = grid::layout(&nodes, &mut self.xcuts, self.height, NATURE);
         if self.row_no + g.cells.len() > MAX_ROWS {
@@ -238,9 +239,6 @@ impl<W: std::io::Write> XlsxStream<W> {
             (&mut self.styles, &mut self.pictures, &mut self.merges, &mut self.rows, &self.names, &self.options);
         rows.clear();
         let first = self.row_no;
-        if let Some(offset) = self.page_offset {
-            self.anchors.push((format!("JR_PAGE_ANCHOR_0_{}", offset + self.pages_done + 1), format!("$A${}", first + 1)));
-        }
         let mut row_no = self.row_no;
         for (ri, cells) in g.cells.iter().enumerate() {
             row_no += 1;
@@ -325,7 +323,13 @@ impl<W: std::io::Write> XlsxStream<W> {
                     let _ = writeln!(self.hyperlinks, "<hyperlink ref=\"{at}\" location=\"{}\"/>", escape(&excel_name(a)));
                 }
                 Some(LinkTarget::Page(p)) => {
-                    let _ = writeln!(self.hyperlinks, "<hyperlink ref=\"{at}\" location=\"JR_PAGE_ANCHOR_0_{p}\"/>");
+                    let location = match book_links {
+                        Some(links) => links.get(p).map(BookPageLocation::xlsx),
+                        None => Some(format!("JR_PAGE_ANCHOR_0_{p}")),
+                    };
+                    if let Some(location) = location {
+                        let _ = writeln!(self.hyperlinks, "<hyperlink ref=\"{at}\" location=\"{}\"/>", escape(&location));
+                    }
                 }
                 None => {}
             }
@@ -339,6 +343,9 @@ impl<W: std::io::Write> XlsxStream<W> {
     /// Ends the sheet and writes the rest of the workbook.
     pub fn finish(mut self) -> crate::Result<W> {
         self.close_sheet()?;
+        if self.pages_done > 0 {
+            self.anchors.insert(0, (page_anchor(0), "$A$1".into()));
+        }
         let sheet = Worksheet { name: std::mem::take(&mut self.name), anchors: std::mem::take(&mut self.anchors) };
         write_workbook(&mut self.zip, &self.styles, &[sheet])?;
         self.write_sheet_parts()?;
@@ -378,9 +385,6 @@ impl<W: std::io::Write> XlsxStream<W> {
         let zip = &mut self.zip;
         zip.write(end.as_bytes()).map_err(io)?;
         zip.end().map_err(io)?;
-        if self.page_offset.is_none() && self.pages_done > 0 {
-            self.anchors.insert(0, ("JR_PAGE_ANCHOR_0_1".into(), "$A$1".into()));
-        }
         Ok(())
     }
 
@@ -488,6 +492,7 @@ pub(crate) struct SheetPart<'a> {
     pub name: String,
     pub pages: &'a [PrintPage],
     pub offset: usize,
+    marked: bool,
     pub format: (f32, f32, bool),
 }
 
@@ -514,10 +519,85 @@ pub(crate) fn book_sheets(doc: &PrintDocument) -> Vec<SheetPart<'_>> {
         .map(|(index, &(offset, name))| {
             let last = starts.get(index + 1).map_or(doc.pages.len(), |(i, _)| *i);
             let pages = &doc.pages[offset..last];
-            let format = pages[0].size().map(|(w, h)| (w, h, w > h)).unwrap_or((doc.page_width, doc.page_height, doc.landscape));
-            SheetPart { name: unique_book_sheet_name(name, &mut used), pages, offset, format }
+            let first = &pages[0];
+            let size = first.size();
+            let (w, h) = size.unwrap_or((doc.page_width, doc.page_height));
+            let landscape = first.landscape().unwrap_or_else(|| size.map_or(doc.landscape, |(w, h)| w > h));
+            SheetPart {
+                name: unique_book_sheet_name(name, &mut used),
+                pages,
+                offset,
+                marked: first.part_name().is_some(),
+                format: (w, h, landscape),
+            }
         })
         .collect()
+}
+
+pub(crate) fn page_anchor(part: usize) -> String {
+    format!("JR_PAGE_ANCHOR_{part}_1")
+}
+
+/// LocalPage numbers are document-wide. A first page has a named anchor; other pages use
+/// their cell address so they remain linkable without adding names JasperReports omits.
+pub(crate) enum BookPageLocation {
+    Anchor(usize),
+    Cell { sheet: String, row: usize },
+}
+
+impl BookPageLocation {
+    fn xlsx(&self) -> String {
+        match self {
+            Self::Anchor(part) => page_anchor(*part),
+            Self::Cell { sheet, row } => format!("'{}'!$A${row}", sheet.replace('\'', "''")),
+        }
+    }
+
+    pub(crate) fn ods(&self) -> String {
+        match self {
+            Self::Anchor(part) => format!("#{}", page_anchor(*part)),
+            Self::Cell { sheet, row } => format!("#'{}'.A{row}", sheet.replace('\'', "''")),
+        }
+    }
+}
+
+pub(crate) type BookPageLinks = HashMap<u32, BookPageLocation>;
+
+pub(crate) fn book_page_links(parts: &[SheetPart<'_>]) -> BookPageLinks {
+    let mut targets = HashSet::new();
+    let mut found = Vec::new();
+    for part in parts {
+        for page in part.pages {
+            found.clear();
+            links(&page.items, &mut found);
+            targets.extend(found.iter().filter_map(|link| match link.target {
+                Some(crate::print::LinkTarget::Page(page)) => Some(page as usize),
+                _ => None,
+            }));
+        }
+    }
+    let mut locations = HashMap::new();
+    for (index, part) in parts.iter().enumerate() {
+        let Some(last) = (part.offset + 1..=part.offset + part.pages.len()).rev().find(|n| targets.contains(n)) else {
+            continue;
+        };
+        let mut row = 1;
+        for (i, page) in part.pages.iter().enumerate().take(last - part.offset) {
+            let number = part.offset + i + 1;
+            if targets.contains(&number) {
+                let location = if i == 0 {
+                    BookPageLocation::Anchor(index)
+                } else {
+                    BookPageLocation::Cell { sheet: part.name.clone(), row }
+                };
+                locations.insert(number as u32, location);
+            }
+            if number < last {
+                row += grid::row_cuts(&grid::nodes(&page.items), part.format.1.round() as i32, NATURE).spans();
+            }
+        }
+    }
+    locations
 }
 
 fn unique_book_sheet_name(name: &str, used: &mut HashSet<String>) -> String {
@@ -569,18 +649,29 @@ pub fn write_xlsx(doc: &PrintDocument, fonts: &FontSet, options: &XlsxOptions) -
         let mut zip = workbook_zip(Vec::new(), sheets.len())?;
         let mut styles = Styles::new();
         let mut written = Vec::with_capacity(sheets.len());
-        for (index, part) in sheets.into_iter().enumerate() {
+        let book_links = book_page_links(&sheets);
+        for (index, part) in sheets.iter().enumerate() {
+            let (width, height, mut landscape) = part.format;
+            // JasperReports 6.20.6 closes a marked XLSX sheet with the next part's
+            // orientation, but uses the current part's paper size. In fixture 79 this
+            // makes Installations landscape, while its grid and ODS page remain portrait.
+            if part.marked {
+                if let Some(next) = sheets.get(index + 1) {
+                    landscape = next.format.2;
+                }
+            }
             let mut sheet = XlsxStream::start(
                 zip,
                 part.columns(),
                 &part.name,
-                part.format,
+                (width, height, landscape),
                 options.clone(),
                 styles,
-                (index + 1, Some(part.offset)),
+                index + 1,
             )?;
+            sheet.anchors.push((page_anchor(index), "$A$1".into()));
             for page in part.pages {
-                sheet.add(&page.items, fonts)?;
+                sheet.add_page(&page.items, fonts, Some(&book_links))?;
             }
             let info;
             (zip, styles, info) = sheet.finish_sheet()?;

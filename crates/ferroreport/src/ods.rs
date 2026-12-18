@@ -1,5 +1,6 @@
 //! OpenDocument spreadsheet (ODS) export, laid out like JasperReports' `JROdsExporter` and
-//! like this crate's XLSX export: all pages on one sheet named after the report, the page cut
+//! like this crate's XLSX export: a sheet per book part, or one sheet named after an ordinary
+//! report, with each page cut
 //! into a grid of cells at element edges (page margins kept), each text in the cells it
 //! covers (merged), with its font, colors, borders, padding and alignment. Values are written
 //! as text, like Jasper's default; with [`XlsxOptions::detect_cell_type`] numbers are written
@@ -17,10 +18,13 @@ use crate::fonts::FontSet;
 use crate::grid::{self, Cell, CellStyle, Sides, What};
 use crate::model::{Color, HAlign, Rotation, VAlign};
 use crate::odf::{self, pt, Pictures, Styles};
-use crate::print::{CellInfo, PrintDocument, PrintItem, Shape};
-use crate::xlsx::{escape, Border, XlsxColumns, XlsxOptions, MAX_COLUMNS, MAX_ROWS, NATURE};
+use crate::print::{CellInfo, LinkTarget, PrintDocument, PrintItem, Shape};
+use crate::xlsx::{
+    book_page_links, escape, page_anchor, BookPageLinks, Border, XlsxColumns, XlsxOptions, MAX_COLUMNS, MAX_ROWS, NATURE,
+};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
+use std::sync::Arc;
 
 pub(crate) const MIMETYPE: &str = "application/vnd.oasis.opendocument.spreadsheet";
 
@@ -40,7 +44,6 @@ pub struct OdsStream<W: std::io::Write> {
     pictures: Pictures,
     row_no: usize,
     pages_done: usize,
-    page_offset: usize,
     name: String,
     /// Named ranges: name and the cell (row, column, from 0).
     anchors: Vec<(String, usize, usize)>,
@@ -100,7 +103,7 @@ impl<W: std::io::Write> OdsStream<W> {
     ) -> crate::Result<OdsStream<W>> {
         // The package is started once the columns are known (they ask for their styles).
         let mut s = OdsStream::start(odf::Content::measured(out), columns, name, page, options, styles, Pictures::default())?;
-        let ta = table_style(&mut s.styles);
+        let ta = table_style(&mut s.styles, "Standard");
         let body_start = s.body_start(&ta);
         let odf::Content::Held { out, .. } = s.content else { unreachable!("started as measured") };
         s.content = odf::Content::streamed(out, MIMETYPE, &mut s.styles, &body_start)?;
@@ -145,7 +148,6 @@ impl<W: std::io::Write> OdsStream<W> {
             pictures,
             row_no: 0,
             pages_done: 0,
-            page_offset: 0,
             name: crate::xlsx::sheet_name(name),
             anchors: Vec::new(),
             frames: 0,
@@ -154,6 +156,10 @@ impl<W: std::io::Write> OdsStream<W> {
 
     /// Writes the rows of one page.
     pub fn add(&mut self, items: &[PrintItem], fonts: &FontSet) -> crate::Result<()> {
+        self.add_page(items, fonts, None)
+    }
+
+    fn add_page(&mut self, items: &[PrintItem], fonts: &FontSet, book_links: Option<&BookPageLinks>) -> crate::Result<()> {
         let nodes = grid::nodes(items);
         let g = grid::layout(&nodes, &mut self.xcuts, self.height, NATURE);
         if self.row_no + g.cells.len() > MAX_ROWS {
@@ -163,7 +169,16 @@ impl<W: std::io::Write> OdsStream<W> {
                 self.pages_done + 1
             )));
         }
-        let links = odf::page_links(items);
+        let mut links = odf::page_links(items);
+        if let Some(locations) = book_links {
+            links.retain(|_, link| {
+                if let Some(LinkTarget::Page(page)) = link.target {
+                    let Some(location) = locations.get(&page) else { return false };
+                    Arc::make_mut(link).target = Some(LinkTarget::Url(location.ods()));
+                }
+                true
+            });
+        }
         // Anchors as names of the cell where their element starts, like the XLSX export.
         let mut found = Vec::new();
         crate::xlsx::links(items, &mut found);
@@ -177,7 +192,9 @@ impl<W: std::io::Write> OdsStream<W> {
             let row = self.row_no + g.rows.index(link.y.round() as i32).min(g.rows.spans().saturating_sub(1));
             self.anchors.push((name, row, col));
         }
-        self.anchors.push((format!("JR_PAGE_ANCHOR_0_{}", self.page_offset + self.pages_done + 1), self.row_no, 0));
+        if book_links.is_none() {
+            self.anchors.push((format!("JR_PAGE_ANCHOR_0_{}", self.pages_done + 1), self.row_no, 0));
+        }
         // The style of each element's corner cell, for the cells it covers.
         let mut corner: HashMap<(usize, usize), String> = HashMap::new();
         let mut row = Vec::new();
@@ -305,7 +322,7 @@ impl<W: std::io::Write> OdsStream<W> {
             );
             self.content.push(&mut self.piece)?;
         }
-        Ok(table_style(&mut self.styles))
+        Ok(table_style(&mut self.styles, "Standard"))
     }
 
     /// `content.xml` from its styles to the first column.
@@ -379,15 +396,21 @@ fn write_book(
     let mut frames = 0;
     let mut ranges = String::new();
     let mut anchor_names = HashSet::new();
-    let ta = table_style(&mut styles);
-    for part in parts {
+    let book_links = book_page_links(&parts);
+    let mut page_formats = Vec::new();
+    for (index, part) in parts.into_iter().enumerate() {
+        let master = page_formats.iter().position(|format| *format == part.format).unwrap_or_else(|| {
+            page_formats.push(part.format);
+            page_formats.len() - 1
+        });
+        let ta = table_style(&mut styles, &odf::master_page_name(master));
         let mut sheet = OdsStream::start(content, part.columns(), &part.name, part.format, options.clone(), styles, pictures)?;
-        sheet.page_offset = part.offset;
+        sheet.anchors.push((page_anchor(index), 0, 0));
         sheet.frames = frames;
         sheet.content.push(&mut table_start(&sheet.name, &ta))?;
         sheet.content.push(&mut sheet.piece)?;
         for page in part.pages {
-            sheet.add(&page.items, fonts)?;
+            sheet.add_page(&page.items, fonts, Some(&book_links))?;
         }
         sheet.close()?;
         sheet.content.push(&mut "</table:table>\n".to_owned())?;
@@ -396,7 +419,7 @@ fn write_book(
         (content, styles, pictures, frames) = (sheet.content, sheet.styles, sheet.pictures, sheet.frames);
     }
     let end = format!("{}{BODY_END}", named_expressions(ranges));
-    let print_styles = odf::styles_xml(doc.page_width, doc.page_height, doc.landscape, "", &styles);
+    let print_styles = odf::styles_xml_with_pages(&page_formats, "", &styles);
     content.finish(MIMETYPE, &styles, BODY_START, &end, &print_styles, &doc.name, &pictures)
 }
 
@@ -440,11 +463,11 @@ fn write_cells(out: &mut String, cells: &[String]) {
 }
 
 /// The style of the sheet: it is printed on the page of the report.
-fn table_style(styles: &mut Styles) -> String {
+fn table_style(styles: &mut Styles, master: &str) -> String {
     styles.style(
         "ta",
         "table",
-        " style:master-page-name=\"Standard\"",
+        &format!(" style:master-page-name=\"{master}\""),
         "<style:table-properties table:display=\"true\" style:writing-mode=\"lr-tb\"/>",
     )
 }

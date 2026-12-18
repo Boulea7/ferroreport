@@ -588,12 +588,35 @@ pub(crate) const NAMESPACES: &str = "xmlns:office=\"urn:oasis:names:tc:opendocum
 /// JasperReports), portrait or landscape. Styles the body asked for after its styles were
 /// written ([`Styles::late`]) are common styles here.
 pub(crate) fn styles_xml(page_width: f32, page_height: f32, landscape: bool, default_paragraph: &str, late: &Styles) -> String {
-    let orientation = if landscape { "landscape" } else { "portrait" };
+    styles_xml_with_pages(&[(page_width, page_height, landscape)], default_paragraph, late)
+}
+
+pub(crate) fn master_page_name(index: usize) -> String {
+    if index == 0 {
+        "Standard".into()
+    } else {
+        format!("Standard{}", index + 1)
+    }
+}
+
+pub(crate) fn styles_xml_with_pages(pages: &[(f32, f32, bool)], default_paragraph: &str, late: &Styles) -> String {
     let (late_fonts, late_styles) = late.late();
+    let mut layouts = String::new();
+    let mut masters = String::new();
+    for (i, &(width, height, landscape)) in pages.iter().enumerate() {
+        let index = i + 1;
+        let orientation = if landscape { "landscape" } else { "portrait" };
+        let _ = writeln!(
+            layouts,
+            "<style:page-layout style:name=\"pm{index}\"><style:page-layout-properties fo:page-width=\"{}\" fo:page-height=\"{}\" style:print-orientation=\"{orientation}\" fo:margin-top=\"0pt\" fo:margin-bottom=\"0pt\" fo:margin-left=\"0pt\" fo:margin-right=\"0pt\"/></style:page-layout>",
+            pt(width),
+            pt(height),
+        );
+        let name = master_page_name(i);
+        let _ = writeln!(masters, "<style:master-page style:name=\"{name}\" style:page-layout-name=\"pm{index}\"/>");
+    }
     format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<office:document-styles {NAMESPACES}>\n{late_fonts}<office:styles>\n<style:default-style style:family=\"paragraph\">{default_paragraph}</style:default-style>\n<style:style style:name=\"Graphics\" style:family=\"graphic\"/>\n{late_styles}</office:styles>\n<office:automatic-styles>\n<style:page-layout style:name=\"pm1\"><style:page-layout-properties fo:page-width=\"{}\" fo:page-height=\"{}\" style:print-orientation=\"{orientation}\" fo:margin-top=\"0pt\" fo:margin-bottom=\"0pt\" fo:margin-left=\"0pt\" fo:margin-right=\"0pt\"/></style:page-layout>\n</office:automatic-styles>\n<office:master-styles>\n<style:master-page style:name=\"Standard\" style:page-layout-name=\"pm1\"/>\n</office:master-styles>\n</office:document-styles>\n",
-        pt(page_width),
-        pt(page_height),
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<office:document-styles {NAMESPACES}>\n{late_fonts}<office:styles>\n<style:default-style style:family=\"paragraph\">{default_paragraph}</style:default-style>\n<style:style style:name=\"Graphics\" style:family=\"graphic\"/>\n{late_styles}</office:styles>\n<office:automatic-styles>\n{layouts}</office:automatic-styles>\n<office:master-styles>\n{masters}</office:master-styles>\n</office:document-styles>\n",
     )
 }
 
