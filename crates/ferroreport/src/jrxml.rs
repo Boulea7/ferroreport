@@ -3012,8 +3012,13 @@ impl Parser {
             conditions.push(style_properties_expr(v6, layered, dynamic, pdf_field));
         }
         let conditional = (!variants.is_empty()).then(|| Box::new(ConditionalStyles { conditions, variants }));
+        // JRXML 6 puts borderSplitType on the frame; JRXML 7 writes a child element.
+        let key = re.attr("key");
+        let draw_borders = kind == "frame"
+            && n.attr("borderSplitType").or_else(|| n.child("borderSplitType").map(|c| c.text.trim())) == Some("DrawBorders");
+        let marked = draw_borders.then(|| format!("{DRAW_BORDERS}{}", key.unwrap_or_default()));
+        let mut key = with_element_group(marked.as_deref().or(key), "", re.attr("stretchType") == Some("ElementGroupBottom"));
         // A text's own paragraph settings, found by the handles in its key (model::PARAGRAPH).
-        let mut key = with_element_group(re.attr("key"), "", re.attr("stretchType") == Some("ElementGroupBottom"));
         if matches!(parts.kind, ElementKind::Text(_)) {
             let own = self.paragraph_handle(own.over(&base).paragraph());
             if !own.is_empty() || variant_handles.is_some() {

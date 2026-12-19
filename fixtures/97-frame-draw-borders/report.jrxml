@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Fixture 67 with DrawBorders: the third row draws its top and bottom on all three pages. -->
+<jasperReport xmlns="http://jasperreports.sourceforge.net/jasperreports" name="frame_draw_borders" pageWidth="400" pageHeight="300" columnWidth="360" leftMargin="20" rightMargin="20" topMargin="20" bottomMargin="20">
+	<style name="B" isDefault="true" fontName="DejaVu Sans" fontSize="9"/>
+	<field name="id" class="java.lang.String"/>
+	<field name="text" class="java.lang.String"/>
+	<detail><band height="40">
+		<frame borderSplitType="DrawBorders"><reportElement x="0" y="2" width="360" height="34"/>
+			<box topPadding="8" leftPadding="10" bottomPadding="6" rightPadding="4"><pen lineWidth="1"/></box>
+			<textField><reportElement x="0" y="0" width="40" height="14"/><textFieldExpression><![CDATA[$F{id}]]></textFieldExpression></textField>
+			<textField isStretchWithOverflow="true"><reportElement x="50" y="0" width="290" height="14"/><textFieldExpression><![CDATA[$F{text}]]></textFieldExpression></textField>
+			<rectangle><reportElement x="340" y="0" width="6" height="20" stretchType="ContainerHeight" backcolor="#FFB3B3"/></rectangle>
+		</frame>
+	</band></detail>
+</jasperReport>

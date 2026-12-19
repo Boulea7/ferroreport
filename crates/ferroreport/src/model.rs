@@ -295,6 +295,11 @@ pub(crate) fn with_element_group(key: Option<&str>, path: &str, bottom: bool) ->
     Some(format!("{ELEMENT_GROUP}{path}{flag}\u{0}{}", own.unwrap_or("")))
 }
 
+/// A frame with `borderSplitType="DrawBorders"` keeps its top and bottom pens at page
+/// breaks. Since [`ElementKind::Frame`] has no place for this option in 1.x, its own key
+/// (after [`ELEMENT_GROUP`], if any) starts with this marker, followed by the original key.
+pub(crate) const DRAW_BORDERS: &str = "\u{0}DrawBorders\u{0}";
+
 /// How a text element's own paragraph settings (indents, tab stops, spacing) are found, since
 /// [`TextStyle`] has no place for them in 1.x: the parser keeps the settings in a hidden report
 /// parameter ([`crate::text::PARAGRAPHS`]) and starts the element's own key (after its

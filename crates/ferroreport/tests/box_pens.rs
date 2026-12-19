@@ -94,3 +94,36 @@ fn side_pens_resolve_as_in_jasperreports() {
     // S: the forecolor of the conditional style.
     assert_eq!(sides(&lines, 2, 4), [solid(2.0, GREEN); 4]);
 }
+
+#[test]
+fn a_split_frame_keeps_its_pens_only_for_draw_borders() {
+    // In fixture 67 the third frame spans all three pages. With DrawBorders (fixture 97),
+    // JasperReports adds the four horizontal lines at the two breaks, at y = 280 and 20.
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
+    let default = std::fs::read_to_string(fixtures.join("67-frame-padding-split/report.jrxml")).unwrap();
+    let draw = std::fs::read_to_string(fixtures.join("97-frame-draw-borders/report.jrxml")).unwrap();
+    let no = draw.replace("DrawBorders", "NoBorders");
+    let data: serde_json::Value =
+        serde_json::from_str(include_str!("../../../fixtures/97-frame-draw-borders/data.json")).unwrap();
+    let mut renderer = Renderer::new();
+    for (source, borders) in [(&default, false), (&no, false), (&draw, true)] {
+        let expected = if borders { [6, 2, 4] } else { [5, 0, 3] };
+        for xml in [source.clone(), ferroreport::convert::jrxml_to_v7(source).unwrap()] {
+            let report = ferroreport::parse(&xml).unwrap();
+            let records = ferroreport::data::records_from_json(&report, &data).unwrap();
+            let doc = renderer.fill(&report, &records, Default::default()).unwrap();
+            assert_eq!(doc.pages.len(), 3);
+            for (i, page) in doc.pages.iter().enumerate() {
+                let mut lines = Vec::new();
+                all_lines(&page.items, &mut lines);
+                lines.retain(|(x1, y1, x2, y2, _)| x2 - x1 > 300.0 && y1 == y2);
+                assert_eq!(lines.len(), expected[i], "page {}: {lines:?}", i + 1);
+                for y in [20.0, 280.0] {
+                    let edge = lines.iter().find(|line| (line.1 - y).abs() < 0.01).map(|line| line.4);
+                    let split = if y == 20.0 { i > 0 } else { i < 2 };
+                    assert_eq!(edge, if split && borders { pen(1.0, BLACK, LineStyle::Solid) } else { None });
+                }
+            }
+        }
+    }
+}
