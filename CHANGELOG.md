@@ -6,6 +6,8 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 
 ## Unreleased
 
+- Frames with `borderSplitType="DrawBorders"` draw their bottom and top borders at page breaks
+  as JasperReports does. The default remains `NoBorders` (#192).
 - XLSX and ODS match JasperReports 6.20.6's report-book print setup and name only each part's
   first page, while keeping local links to later pages working (#292).
 - `$P{REPORT_TIME_ZONE}.getID()` writes `GMT+0` as `GMT+00:00` and `GMT-0` as `GMT-00:00`, as Java does (#291).

@@ -2457,20 +2457,23 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                         // its declared height would not fit the next page either.
                         let pending = inner.rest.clone().filter(|p| !(le.split_tall && p.is_empty()));
                         let ends = pending.is_none() && inner.rest.is_some();
+                        // By default the break has no borders. DrawBorders keeps both configured pens.
+                        let draw_borders = element_group(el.key.as_deref()).2.is_some_and(|k| k.starts_with(DRAW_BORDERS));
                         if let Some(mut pending) = pending {
-                            // The continuation has no top border, the printed part no bottom one.
                             // Jasper moves the pending children to the top and keeps the
                             // frame's declared height.
                             move_to_top(&mut pending);
                             let mut cont: Element = (*el).clone();
                             cont.print_when = None;
                             let mut cont_box = *boxed;
-                            cont_box.top.width = 0.0;
+                            if !draw_borders {
+                                cont_box.top.width = 0.0;
+                            }
                             cont.kind = ElementKind::Frame { children: pending, boxed: cont_box };
                             rest.push(cont);
                         }
                         let mut part_box = *boxed;
-                        if !ends {
+                        if !ends && !draw_borders {
                             part_box.bottom.width = 0.0;
                         }
                         frame_split = Some((inner, part_box));
