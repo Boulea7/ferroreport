@@ -6,6 +6,9 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 
 ## Unreleased
 
+- Frames of top-aligned text and nested frames keep their bottom gap across page breaks.
+  Extra space below the continued text could push later rows onto another page.
+
 ## 1.10.0
 
 Word documents that flow as text, PowerPoint speaker notes, native tables and themes, Excel
