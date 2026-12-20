@@ -78,6 +78,8 @@ def release_asset() -> str:
         return f"ferroreport-linux-{arch}.tar.gz"
     if system == "Darwin" and arch:
         return f"ferroreport-macos-{arch}.tar.gz"
+    if system == "Windows" and arch == "x86_64":
+        return f"ferroreport-windows-{arch}.zip"
     sys.exit(f"compat: no release archive for {system} {machine}; pass --old the path of a binary")
 
 
@@ -91,7 +93,9 @@ def download(version: str, cache: Path) -> Path:
     """The `ferroreport` binary of a release, downloaded once and checked against SHA256SUMS."""
     asset = release_asset()
     folder = cache / version
-    binary = folder / asset.removesuffix(".tar.gz") / "ferroreport"
+    windows = asset.endswith(".zip")
+    stem = asset.removesuffix(".zip" if windows else ".tar.gz")
+    binary = folder / stem / ("ferroreport.exe" if windows else "ferroreport")
     if binary.exists():
         return binary
     base = f"https://github.com/{REPO}/releases/download/v{version}"
@@ -120,12 +124,21 @@ def download(version: str, cache: Path) -> Path:
     if actual != expected:
         sys.exit(f"compat: {asset} of {version} does not match SHA256SUMS ({actual}, expected {expected})")
     folder.mkdir(parents=True, exist_ok=True)
-    tgz = folder / asset
-    tgz.write_bytes(archive)
+    archive_path = folder / asset
+    archive_path.write_bytes(archive)
     # Only the binary is taken out, by its known name: nothing else in the archive is written.
-    member = f"{asset.removesuffix('.tar.gz')}/ferroreport"
+    member = binary.relative_to(folder).as_posix()
+    if windows:
+        try:
+            with zipfile.ZipFile(archive_path) as archive_file:
+                data = archive_file.read(member)
+        except (KeyError, zipfile.BadZipFile) as e:
+            sys.exit(f"compat: cannot unpack {member} from {asset} ({e}); {instead}")
+        binary.parent.mkdir(parents=True, exist_ok=True)
+        binary.write_bytes(data)
+        return binary
     try:
-        with tarfile.open(tgz) as tar:
+        with tarfile.open(archive_path) as tar:
             try:
                 info = tar.getmember(member)
             except KeyError:
@@ -476,7 +489,7 @@ def markdown(rows, labels: dict, xlsx: bool) -> str:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--old", required=True, help="a ferroreport binary, or a release version such as 1.3.0")
-    ap.add_argument("--new", default=str(ROOT / "target" / "release" / "ferroreport"),
+    ap.add_argument("--new", default=str(ROOT / "target" / "release" / ("ferroreport.exe" if os.name == "nt" else "ferroreport")),
                     help="a ferroreport binary or release version (default: target/release/ferroreport)")
     ap.add_argument("--base", help="also compare with this binary or release: the build of the commit "
                                    "a pull request starts from, to show what the pull request changes")

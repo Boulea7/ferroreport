@@ -21,7 +21,7 @@ JRXML and accessible by default. Against JasperReports itself it is about **200�
 [Docker](https://github.com/cristianEncarnacion/ferroreport/pkgs/container/ferroreport) ·
 [Leer en español](README.es.md)
 
-> Status: **stable since 1.0; the latest release is 1.8.0** ([what each release brought](CHANGELOG.md)).
+> Status: **stable since 1.0; the latest release is 1.9.0** ([what each release brought](CHANGELOG.md)).
 > All 48 comparable test templates render pixel for pixel like JasperReports 6.20, including band splitting, images (SVG too), subreports, tables, lists,
 > crosstabs, QR, PDF417, Barbecue and other barcodes, links, styled text and multi-column
 > layouts; charts are drawn as JasperReports 7 draws them (21 of its 24 chart samples come out
@@ -346,6 +346,12 @@ spreadsheet made from a template looks the way it did with Jasper:
 `-o report.pptx` (`Format::Pptx`, `format="pptx"`, `Format.PPTX`) writes a presentation laid
 out like JasperReports' PPTX exporter: each page is a slide of the report's page size, and each
 element is a shape where it is on the page.
+
+The first text tagged `h1` on each slide is its PowerPoint title. HTML lists retain their
+bullets and numbers as text. As in JasperReports, 1½ and double spacing export as 150% and
+200%. The other line spacing modes use 100%. Tables keep their page layout as editable
+text boxes and shapes. In Word, headings keep their outline levels and each page uses
+a separate table with non-splitting rows.
 
 - Texts are text boxes with their fonts, sizes, bold, italic, underline, strike-through,
   colors, highlight, superscript and subscript, alignment, padding, background, line spacing
@@ -758,6 +764,9 @@ Helvetica for text without a font, RTF markup, form fields and the remaining cha
 supported.
 
 ## Performance
+
+See [Office benchmarks and validation](docs/office.md) for a ten-page document and a
+1,000-row report, compared with docx, PptxGenJS, PDFKit and ExcelJS on Windows.
 
 How much faster depends on what you compare, so here are the comparisons that matter, each of
 ferroreport 1.3.0 against JasperReports 6.20.6 on Java 21, on the same 2-CPU Linux machine. One

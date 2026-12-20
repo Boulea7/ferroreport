@@ -78,11 +78,12 @@ pub struct PptxStream<W: std::io::Write> {
     /// The links and anchors of the page being written, by the box of their element.
     links: HashMap<(i32, i32, i32, i32), Arc<LinkInfo>>,
     /// The line spacing of the page's texts that are not single-spaced, by text.
-    spacing: HashMap<usize, f32>,
+    spacing: HashMap<usize, u32>,
     /// The slide being written: its XML, its relationships and its next shape identifier.
     buf: String,
     rels: SlideRels,
     next_id: u32,
+    has_title: bool,
 }
 
 impl<W: std::io::Write> PptxStream<W> {
@@ -100,6 +101,7 @@ impl<W: std::io::Write> PptxStream<W> {
             buf: String::new(),
             rels: SlideRels::default(),
             next_id: 2,
+            has_title: false,
         })
     }
 
@@ -214,12 +216,13 @@ impl<W: std::io::Write> PptxStream<W> {
         self.spacing.clear();
         for item in items {
             if let PrintItem::Cell(c, _) = item {
-                if let Some(k) = line_spacing(item, fonts) {
+                if let Some(k) = line_spacing(item) {
                     self.spacing.insert(Arc::as_ptr(c) as usize, k);
                 }
             }
         }
         self.next_id = 2;
+        self.has_title = false;
         self.rels = SlideRels::default();
         let mut out = std::mem::take(&mut self.buf);
         out.clear();
@@ -265,7 +268,7 @@ impl<W: std::io::Write> PptxStream<W> {
                                 })
                                 .unwrap_or(e.back);
                             let id = self.id();
-                            shape_head(out, id, "Ellipse", click.as_deref());
+                            shape_head(out, id, "Ellipse", click.as_deref(), false);
                             xfrm(out, area, 0, false, false);
                             out.push_str("<a:prstGeom prst=\"ellipse\"><a:avLst/></a:prstGeom>");
                             fill_and_line(out, fill, *pen);
@@ -363,7 +366,7 @@ impl<W: std::io::Write> PptxStream<W> {
             return;
         }
         let id = self.id();
-        shape_head(out, id, name, click);
+        shape_head(out, id, name, click, false);
         xfrm(out, area, 0, false, false);
         let short = area[2].min(area[3]);
         if radius > 0.0 && short > 0.0 {
@@ -463,7 +466,9 @@ impl<W: std::io::Write> PptxStream<W> {
     fn text(&mut self, out: &mut String, node: &Node<'_>, t: &CellInfo) {
         let click = self.click(node);
         let id = self.id();
-        shape_head(out, id, "Text", click.as_deref());
+        let title = !self.has_title && t.tag == Some(crate::model::Tag::Heading(1));
+        self.has_title |= title;
+        shape_head(out, id, "Text", click.as_deref(), title);
         let area = [t.x, t.y, t.w, t.h];
         // A turned text box turns about its center: its unturned box is as wide as the
         // element is tall.
@@ -548,12 +553,14 @@ fn outline(b: &BoxStyle) -> Option<Pen> {
     (b.top.width > 0.0 && b.top == b.left && b.top == b.bottom && b.top == b.right).then_some(b.top)
 }
 
-fn shape_head(out: &mut String, id: u32, name: &str, click: Option<&str>) {
+fn shape_head(out: &mut String, id: u32, name: &str, click: Option<&str>, title: bool) {
     let _ = write!(out, "<p:sp><p:nvSpPr><p:cNvPr id=\"{id}\" name=\"{name} {id}\">");
     if let Some(c) = click {
         out.push_str(c);
     }
-    out.push_str("</p:cNvPr><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>");
+    out.push_str("</p:cNvPr><p:cNvSpPr/>");
+    out.push_str(if title { "<p:nvPr><p:ph type=\"title\"/></p:nvPr>" } else { "<p:nvPr/>" });
+    out.push_str("</p:nvSpPr><p:spPr>");
 }
 
 fn xfrm(out: &mut String, [x, y, w, h]: [f32; 4], rot: i64, flip_h: bool, flip_v: bool) {
@@ -608,31 +615,26 @@ fn stroke(out: &mut String, pen: &Pen) {
 
 /// The body of a shape without text.
 fn empty_body(out: &mut String) {
-    out.push_str("<p:txBody><a:bodyPr rtlCol=\"0\" anchor=\"ctr\"/><a:lstStyle/><a:p><a:endParaRPr lang=\"en-US\" dirty=\"0\"/></a:p></p:txBody>");
+    out.push_str(
+        "<p:txBody><a:bodyPr rtlCol=\"0\" anchor=\"ctr\"/><a:lstStyle/><a:p><a:endParaRPr dirty=\"0\"/></a:p></p:txBody>",
+    );
 }
 
-/// The line spacing of a text, as a percentage of the font's own (`None`: the font's), from the
-/// distance between the first lines the PDF draws.
-fn line_spacing(item: &PrintItem, fonts: &FontSet) -> Option<f32> {
-    fn first_text(item: &PrintItem) -> Option<&crate::print::PrintText> {
-        match item {
-            PrintItem::Text(t) if t.lines.len() > 1 => Some(t),
-            PrintItem::Cell(_, inner) => first_text(inner),
-            PrintItem::Group(items) | PrintItem::Transform(_, items) | PrintItem::Paragraphs(_, items) => {
-                items.iter().find_map(first_text)
-            }
-            _ => None,
-        }
+// JasperReports' PowerPoint exporter maps just the two named multiples.
+// The other modes, including fixed point sizes, use single spacing.
+const SINGLE_PERCENT: u32 = 100_000;
+
+fn line_spacing(item: &PrintItem) -> Option<u32> {
+    use crate::model::LineSpacing;
+    match crate::print::text_paragraph(item)?.line_spacing {
+        LineSpacing::OneAndHalf => Some(SINGLE_PERCENT * 3 / 2),
+        LineSpacing::Double => Some(SINGLE_PERCENT * 2),
+        _ => None,
     }
-    let t = first_text(item)?;
-    let pitch = t.lines[1].baseline - t.lines[0].baseline;
-    let natural = fonts.face(t.face).line_height(t.size);
-    let k = pitch / natural;
-    (natural > 0.0 && k.is_finite() && (k - 1.0).abs() > 0.02 && k > 0.0).then_some(k)
 }
 
 /// The paragraphs of a text: one per line of its text, each with the runs of its styles.
-fn paragraphs(out: &mut String, t: &CellInfo, spacing: Option<f32>) {
+fn paragraphs(out: &mut String, t: &CellInfo, spacing: Option<u32>) {
     let rtl = crate::shape::is_rtl(&t.text);
     let algn = match t.halign {
         HAlign::Left => "l",
@@ -645,7 +647,7 @@ fn paragraphs(out: &mut String, t: &CellInfo, spacing: Option<f32>) {
         ppr.push_str(" rtl=\"1\"");
     }
     ppr.push('>');
-    let pct = spacing.map_or(100_000, |k| (k * 100_000.0).round() as i64);
+    let pct = spacing.unwrap_or(SINGLE_PERCENT);
     let _ = write!(ppr, "<a:lnSpc><a:spcPct val=\"{pct}\"/></a:lnSpc><a:spcBef><a:spcPts val=\"0\"/></a:spcBef><a:spcAft><a:spcPts val=\"0\"/></a:spcAft></a:pPr>");
     // The styled pieces of the text.
     let plain = crate::rich::RunStyle { font: t.font.clone(), color: t.color, back: None, script: crate::rich::Script::Normal };
@@ -684,7 +686,7 @@ fn end_paragraph(out: &mut String, style: &crate::rich::RunStyle) {
 fn run_props(out: &mut String, style: &crate::rich::RunStyle, tag: &str) {
     let font = &style.font;
     let size = ((font.size * 100.0).round() as i64).clamp(100, 400_000);
-    let _ = write!(out, "<{tag} lang=\"en-US\" sz=\"{size}\" b=\"{}\" i=\"{}\"", font.bold as u8, font.italic as u8);
+    let _ = write!(out, "<{tag} sz=\"{size}\" b=\"{}\" i=\"{}\"", font.bold as u8, font.italic as u8);
     if font.underline {
         out.push_str(" u=\"sng\"");
     }

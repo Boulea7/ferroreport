@@ -36,6 +36,8 @@ pub struct DocxStream<W: std::io::Write> {
     title: String,
     pages: usize,
     media: Media,
+    /// A drawing is unique even when several drawings share one media part.
+    drawings: usize,
     buf: String,
     /// The links and anchors of the page being written, by where their element starts.
     links: HashMap<(i32, i32), std::sync::Arc<crate::print::LinkInfo>>,
@@ -58,6 +60,7 @@ impl<W: std::io::Write> DocxStream<W> {
             links: HashMap::new(),
             bookmarks: 0,
             media: Media::default(),
+            drawings: 0,
             buf: String::new(),
         })
     }
@@ -132,7 +135,11 @@ impl<W: std::io::Write> DocxStream<W> {
             .rposition(|row| row.iter().any(|c| !matches!(c, Cell::Empty(s) if *s == CellStyle::default())))
             .unwrap_or(0);
         for (ri, cells) in g.cells.iter().enumerate().take(last + 1) {
-            let _ = writeln!(out, "   <w:tr><w:trPr><w:trHeight w:hRule=\"exact\" w:val=\"{}\"/></w:trPr>", g.rows.size(ri) * 20);
+            let _ = writeln!(
+                out,
+                "   <w:tr><w:trPr><w:cantSplit/><w:trHeight w:hRule=\"exact\" w:val=\"{}\"/></w:trPr>",
+                g.rows.size(ri) * 20
+            );
             let mut ci = 0;
             while ci < cells.len() {
                 let span = match &cells[ci] {
@@ -246,7 +253,8 @@ impl<W: std::io::Write> DocxStream<W> {
                 match picture {
                     Some((name, (pw, ph))) => {
                         let _ = write!(out, "<w:p><w:pPr><w:pStyle w:val=\"Base\"/>{jc}</w:pPr><w:r>");
-                        drawing(out, &name, self.media.len() + 1, pw, ph);
+                        self.drawings += 1;
+                        drawing(out, &name, self.drawings, pw, ph);
                         out.push_str("</w:r></w:p>");
                     }
                     None => empty_paragraph(out),
@@ -314,9 +322,6 @@ fn border(out: &mut String, side: &str, pen: &Pen) {
 
 /// Background, borders, and for a text its padding, vertical alignment and direction.
 fn cell_style(out: &mut String, style: &CellStyle, text: Option<&CellInfo>) {
-    if let Some(back) = text.and_then(|t| t.back).or(style.back) {
-        let _ = write!(out, "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{}\"/>", hex(back));
-    }
     if let Some(b) = &style.boxed {
         if b.iter().any(|p| p.width > 0.0) {
             out.push_str("<w:tcBorders>");
@@ -326,6 +331,9 @@ fn cell_style(out: &mut String, style: &CellStyle, text: Option<&CellInfo>) {
             border(out, "right", &b[3]);
             out.push_str("</w:tcBorders>");
         }
+    }
+    if let Some(back) = text.and_then(|t| t.back).or(style.back) {
+        let _ = write!(out, "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{}\"/>", hex(back));
     }
     let Some(t) = text else { return };
     let p = t.boxed.padding;
@@ -376,16 +384,19 @@ fn run_props(
         out.push_str("<w:strike/>");
     }
     let _ = write!(out, "<w:color w:val=\"{}\"/>", hex(color));
-    let half_points = (font.size * 2.0).round().max(1.0) as i32;
+    // ST_HpsMeasure, in half points (including the empty cell style).
+    const MIN_HALF_POINTS: f32 = 2.0;
+    const MAX_HALF_POINTS: f32 = 1638.0;
+    let half_points = (font.size * 2.0).round().clamp(MIN_HALF_POINTS, MAX_HALF_POINTS) as i32;
     let _ = write!(out, "<w:sz w:val=\"{half_points}\"/>");
     if complex {
         let _ = write!(out, "<w:szCs w:val=\"{half_points}\"/>");
     }
-    if let Some(b) = back {
-        let _ = write!(out, "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{}\"/>", hex(b));
-    }
     if font.underline {
         out.push_str("<w:u w:val=\"single\"/>");
+    }
+    if let Some(b) = back {
+        let _ = write!(out, "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{}\"/>", hex(b));
     }
     match script {
         crate::rich::Script::Super => out.push_str("<w:vertAlign w:val=\"superscript\"/>"),
@@ -512,6 +523,9 @@ fn text_paragraphs(out: &mut String, t: &CellInfo, para: Option<&TextParagraph>,
     if let Some(jc) = jc {
         let _ = write!(out, "<w:jc w:val=\"{jc}\"/>");
     }
+    if let Some(crate::model::Tag::Heading(level @ 1..=6)) = t.tag {
+        let _ = write!(out, "<w:outlineLvl w:val=\"{}\"/>", level - 1);
+    }
     out.push_str("</w:pPr>");
     if let Some(b) = bookmark {
         out.push_str(b);
@@ -570,7 +584,7 @@ fn drawing(out: &mut String, name: &str, id: usize, w: f32, h: f32) {
 
 const DOCUMENT_HEAD: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">\n <w:body>\n";
 
-const STYLES: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:styles xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">\n <w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"DejaVu Sans\" w:hAnsi=\"DejaVu Sans\" w:eastAsia=\"DejaVu Sans\" w:cs=\"DejaVu Sans\"/><w:sz w:val=\"20\"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:before=\"0\" w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults>\n <w:style w:type=\"paragraph\" w:styleId=\"Base\" w:default=\"1\"><w:name w:val=\"Base\"/><w:qFormat/></w:style>\n <w:style w:type=\"paragraph\" w:styleId=\"EMPTY_CELL_STYLE\"><w:name w:val=\"EMPTY_CELL_STYLE\"/><w:basedOn w:val=\"Base\"/><w:rPr><w:sz w:val=\"1\"/></w:rPr></w:style>\n</w:styles>\n";
+const STYLES: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:styles xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">\n <w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"DejaVu Sans\" w:hAnsi=\"DejaVu Sans\" w:eastAsia=\"DejaVu Sans\" w:cs=\"DejaVu Sans\"/><w:sz w:val=\"20\"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:before=\"0\" w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults>\n <w:style w:type=\"paragraph\" w:styleId=\"Base\" w:default=\"1\"><w:name w:val=\"Base\"/><w:qFormat/></w:style>\n <w:style w:type=\"paragraph\" w:styleId=\"EMPTY_CELL_STYLE\"><w:name w:val=\"EMPTY_CELL_STYLE\"/><w:basedOn w:val=\"Base\"/><w:rPr><w:sz w:val=\"2\"/></w:rPr></w:style>\n</w:styles>\n";
 
 const SETTINGS: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:settings xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:zoom w:percent=\"100\"/><w:defaultTabStop w:val=\"800\"/><w:compat/></w:settings>\n";
 

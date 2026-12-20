@@ -5,13 +5,13 @@ members = ["crates/ferroreport", "crates/ferroreport-cli", "bindings/python", "b
 default-members = ["crates/ferroreport", "crates/ferroreport-cli"]
 
 [workspace.package]
-version = "1.8.0"
+version = "1.9.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/cristianEncarnacion/ferroreport"
 authors = ["Cristian Encarnacion"]
 rust-version = "1.86"
-homepage = "https://github.com/cristianEncarnacion/ferroreport"
+homepage = "https://cristianencarnacion.github.io/ferroreport/"
 
 # image-webp checks one of its alpha-blending bounds with a `debug_assert!` that is one too
 # strict (a pixel of alpha 1 over a transparent canvas trips it, with no overflow): checks that

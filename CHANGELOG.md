@@ -6,6 +6,25 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 
 ## Unreleased
 
+## 1.9.0
+
+- Word and PowerPoint use the report's heading tags. Word keeps table rows together,
+  orders cell borders and shading as the schema requires and uses valid half-point
+  font sizes in empty cells. Repeated images have distinct drawing IDs while sharing
+  a single media part. PowerPoint uses the first H1 on a slide as its title
+  and exports line spacing as JasperReports does (#278). Runs no longer force US English.
+- HTML lists keep their bullets, numbering and indentation in the exported cell text,
+  including Word, PowerPoint, ODT, CSV and XLSX (#276). PDF still draws labels separately.
+- [Windows Office checks and benchmarks](docs/office.md) cover ten pages and a
+  1,000-row report. The release comparison tool also accepts release numbers on Windows x64.
+
+Compared with 1.8.0 on Windows, 98 of 101 templates had the same PDF and CSV output.
+The CSV of `63-paragraphs` and `96-html-empty-paragraphs` gained the missing list labels.
+All three PDF pages of `97-frame-draw-borders` gained the borders described below.
+No page count changed.
+
+### Other fixes
+
 - Frames with `borderSplitType="DrawBorders"` draw their bottom and top borders at page breaks
   as JasperReports does. The default remains `NoBorders` (#192).
 - XLSX and ODS match JasperReports 6.20.6's report-book print setup and name only each part's

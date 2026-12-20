@@ -6,6 +6,9 @@ use crate::xlsx::escape;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
+#[cfg(test)]
+mod tests;
+
 pub(crate) const RELATIONSHIPS_HEAD: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">";
 
 /// The relationship type of a picture.
@@ -48,10 +51,6 @@ pub(crate) struct Media {
 }
 
 impl Media {
-    pub fn len(&self) -> usize {
-        self.names.len()
-    }
-
     fn push(&mut self, ext: &str, bytes: Vec<u8>) -> String {
         let name = format!("img_{}.{ext}", self.names.len());
         self.names.push(name.clone());

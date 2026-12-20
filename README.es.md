@@ -21,7 +21,7 @@ mitad del tamaño de un JRXML y accesible por defecto. Frente al propio JasperRe
 [Descargas](https://github.com/cristianEncarnacion/ferroreport/releases) ·
 [Docker](https://github.com/cristianEncarnacion/ferroreport/pkgs/container/ferroreport)
 
-> Estado: **estable desde la 1.0; la última versión es la 1.8.0** ([qué trajo cada versión](CHANGELOG.md)).
+> Estado: **estable desde la 1.0; la última versión es la 1.9.0** ([qué trajo cada versión](CHANGELOG.md)).
 > Las 48 plantillas comparables de la batería de pruebas salen píxel por píxel igual que en JasperReports 6.20, incluyendo bandas divididas entre páginas,
 > imágenes (también SVG), subreportes, tablas, listas, crosstabs, códigos QR, PDF417, Barbecue
 > y de barras, enlaces, texto con formato y varias columnas; los gráficos se dibujan como los
@@ -112,7 +112,7 @@ mitad del tamaño de un JRXML y accesible por defecto. Frente al propio JasperRe
   las páginas, filas y bytes, y el error. Nunca lleva el token, el cuerpo, los valores de los
   parámetros ni las filas, salvo que un mensaje de error puede citar el valor que no se pudo leer.
   [Los campos](https://cristianencarnacion.github.io/ferroreport/es/docs.html#http-log).
-- **Java:** la dependencia `io.github.cristianencarnacion:ferroreport:1.8.0` de Maven Central
+- **Java:** la dependencia `io.github.cristianencarnacion:ferroreport:1.9.0` de Maven Central
   (Java 11 o más nuevo, sin dependencias ni JasperReports) y
   `Ferroreport.local().template(Path.of("factura.jrxml")).rows(lineas).param("CLIENTE", "Caribe").render()`;
   con `.rows(resultSet).renderTo(Path.of("ventas.pdf"))` un query va directo al archivo sin
@@ -436,6 +436,12 @@ lista), así que el JRXML convertido funciona también en JasperReports:
   La tabla completa está en el [README en inglés](README.md#compatibility).
 
 ## Rendimiento
+
+La [comparación con Node y las pruebas en Office](docs/office.md) cubren un documento de
+10 páginas y un reporte de 1.000 filas en DOCX, PPTX, PDF y XLSX. En Word se mantienen
+los niveles de los títulos y las filas completas. En PowerPoint, el primer texto marcado
+como `h1` da título a cada diapositiva. Las tablas se representan con formas y cuadros
+de texto editables. Las listas HTML conservan las viñetas y la numeración en ambos formatos.
 
 Cuánto más rápido es depende de con qué se compare, así que aquí están las comparaciones que
 importan, todas de ferroreport 1.3.0 contra JasperReports 6.20.6 en Java 21 y en la misma

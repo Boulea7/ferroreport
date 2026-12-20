@@ -1012,7 +1012,7 @@ fn printed_text(
                     r
                 })
                 .collect();
-            return (out, runs);
+            return crate::rich::export_lists(out, runs, &st.paras);
         }
     };
     let te = &*te;

@@ -82,6 +82,35 @@ pub struct Para {
 const LIST_INDENT: f32 = 50.0;
 const MARKER_GAP: f32 = 10.0;
 
+/// Exporters that use the cell text need the labels the PDF draws separately.
+/// Insert them after clipping, in the style of the first character of the item.
+/// Offsets in runs and paragraph starts are byte offsets, including for the bullet.
+pub(crate) fn export_lists(text: String, mut runs: Vec<Run>, paras: &[Para]) -> (String, Vec<Run>) {
+    const SPACES_PER_LEVEL: usize = 4;
+    if paras.is_empty() {
+        return (text, runs);
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut labels = paras.iter().filter(|p| p.start < text.len()).peekable();
+    let mut from = 0;
+    for run in &mut runs {
+        run.start += out.len() - from;
+        while let Some(p) = labels.next_if(|p| p.start < run.end) {
+            out.push_str(&text[from..p.start]);
+            from = p.start;
+            let level = (p.indent / LIST_INDENT).round() as usize;
+            out.extend(std::iter::repeat_n(' ', level * SPACES_PER_LEVEL));
+            if let Some(label) = &p.marker {
+                out.push_str(label);
+                out.push(' ');
+            }
+        }
+        run.end += out.len() - from;
+    }
+    out.push_str(&text[from..]);
+    (out, runs)
+}
+
 impl StyledText {
     pub fn plain(text: &str, style: &RunStyle) -> StyledText {
         StyledText {
